@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Debug your whole backend from one log stream</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --bg: #050606; --panel: #0d0f10; --panel-2: #121516; --line: #1e2325; --line-2: #2a3033;
+    --text: #f1f5f4; --muted: #7d8a8f; --green: #34d59a; --amber: #f5b84b; --blue: #7cc4ff; --red: #ff7a7a;
+    --mono: 'JetBrains Mono', ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  body { display: grid; place-items: center; font-family: Inter, system-ui, sans-serif; color: var(--text); -webkit-font-smoothing: antialiased; }
+
+  #stage { position: relative; width: 1600px; height: 900px; overflow: hidden; background: var(--bg); transform-origin: center; flex: none; }
+  .bg { position: absolute; inset: 0; }
+  .bg .grid { position: absolute; inset: 0;
+    background-image: linear-gradient(to right, rgba(255,255,255,.04) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,.04) 1px, transparent 1px);
+    background-size: 64px 64px; mask-image: radial-gradient(ellipse 75% 70% at 50% 40%, #000 25%, transparent 80%); }
+  .bg .glow { position: absolute; left: 50%; top: -380px; width: 1300px; height: 760px; transform: translateX(-50%);
+    background: radial-gradient(closest-side, rgba(52,213,154,.22), rgba(52,213,154,.05) 55%, transparent 75%); }
+
+  #world { position: absolute; left: 0; top: 0; width: 1600px; height: 900px; transform-origin: 0 0; will-change: transform; }
+  .scene { position: absolute; inset: 0; opacity: 0; }
+
+  .win { position: absolute; border: 1px solid var(--line-2); border-radius: 16px; background: rgba(13,15,16,.96); overflow: hidden;
+         box-shadow: 0 40px 120px -40px rgba(0,0,0,.9), 0 0 0 1px rgba(255,255,255,.02) inset; }
+  .bar { height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 16px; border-bottom: 1px solid var(--line); background: var(--panel-2); }
+  .bar i { width: 11px; height: 11px; border-radius: 50%; background: #2b3134; }
+  .bar .url { margin-left: 14px; font: 500 13px var(--mono); color: var(--muted); padding: 5px 12px; border-radius: 8px; background: #0a0c0d; border: 1px solid var(--line); }
+  .bar .url b { color: var(--green); font-weight: 500; }
+  .bar .title { margin-left: 14px; font: 600 13px Inter; color: var(--muted); }
+
+  /* app */
+  .hero { position: absolute; left: 0; right: 0; top: 92px; text-align: center; }
+  .eyebrow { font: 500 12px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--green); }
+  .hero h2 { margin: 12px 0 0; font-size: 52px; letter-spacing: -.045em; font-weight: 700;
+             background: linear-gradient(180deg, #fff 30%, #9fb3ad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .card { position: absolute; width: 340px; height: 120px; display: flex; gap: 16px; align-items: center; padding: 20px;
+          border-radius: 14px; background: var(--panel); border: 1px solid var(--line); }
+  .card.hot { border-color: rgba(52,213,154,.55); box-shadow: 0 0 0 4px rgba(52,213,154,.1); }
+  .av { position: relative; width: 76px; height: 76px; border-radius: 18px; display: grid; place-items: center; font-size: 24px; font-weight: 700; color: #050606; overflow: hidden; flex: none; }
+  .av.busy::after { content: ""; position: absolute; inset: 0; background: linear-gradient(110deg, transparent 30%, rgba(255,255,255,.35) 50%, transparent 70%); background-size: 200% 100%; animation: sh 1.4s linear infinite; }
+  .av.ready { box-shadow: 0 0 0 2px var(--panel), 0 0 0 3px var(--green); }
+  @keyframes sh { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+  .nm { font-size: 17px; font-weight: 600; } .rl { color: var(--muted); font-size: 14px; margin-top: 3px; }
+  .pill { display: inline-flex; align-items: center; gap: 7px; margin-top: 11px; font: 500 12px var(--mono); padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line-2); color: var(--muted); }
+  .pill i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .pill.processing { color: var(--amber); border-color: rgba(245,184,75,.35); background: rgba(245,184,75,.07); }
+  .pill.ready { color: var(--green); border-color: rgba(52,213,154,.35); background: rgba(52,213,154,.07); }
+  .el { margin-left: 8px; font: 400 12px var(--mono); color: var(--muted); }
+  .photo { position: absolute; width: 76px; height: 76px; border-radius: 18px; overflow: hidden; box-shadow: 0 20px 40px rgba(0,0,0,.6); }
+  .cursor { position: absolute; width: 22px; height: 22px; }
+
+  /* agent */
+  .msg-user { position: absolute; left: 48px; right: 48px; top: 84px; padding: 22px 26px; border-radius: 14px; background: var(--panel-2); border: 1px solid var(--line-2);
+              font-size: 22px; line-height: 1.5; letter-spacing: -.01em; min-height: 120px; }
+  .who { font: 600 12px var(--mono); text-transform: uppercase; letter-spacing: .12em; color: var(--muted); margin-bottom: 10px; }
+  .caret { display: inline-block; width: 2px; height: 24px; background: var(--green); vertical-align: -4px; margin-left: 2px; }
+  .agent-line { position: absolute; left: 48px; right: 48px; font-size: 19px; color: #c9d3d0; }
+  .tool { position: absolute; left: 48px; right: 48px; padding: 18px 22px; border-radius: 12px; background: #08090a; border: 1px solid var(--line-2); font: 500 19px var(--mono); }
+  .tool .p { color: var(--green); }
+  .tool .spin { float: right; color: var(--muted); font-size: 14px; }
+
+  /* logs */
+  .logs-h { position: absolute; left: 32px; top: 70px; }
+  .logs-h h3 { margin: 0; font-size: 26px; letter-spacing: -.02em; }
+  .logs-h div { margin-top: 6px; font: 400 14px var(--mono); color: var(--muted); }
+  .legend { position: absolute; right: 32px; top: 78px; display: flex; gap: 10px; }
+  .row { position: absolute; left: 20px; right: 20px; height: 50px; display: grid; grid-template-columns: 130px 180px 1fr; gap: 14px; align-items: center;
+         padding: 0 14px; border-radius: 10px; border: 1px solid transparent; transition: none; }
+  .row.err { background: rgba(255,99,99,.07); border-color: rgba(255,99,99,.3); }
+  .row .t { font: 400 13px var(--mono); color: var(--muted); }
+  .badge { justify-self: start; font: 600 12px Inter; padding: 4px 10px; border-radius: 999px; border: 1px solid; }
+  .storage { color: var(--blue); border-color: rgba(124,196,255,.35); background: rgba(124,196,255,.07); }
+  .function { color: var(--amber); border-color: rgba(245,184,75,.35); background: rgba(245,184,75,.07); }
+  .postgres { color: var(--green); border-color: rgba(52,213,154,.35); background: rgba(52,213,154,.07); }
+  .row .m { font: 500 15px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .m small { color: var(--muted); font-size: 13px; margin-left: 10px; font-weight: 400; }
+  .row.err .m { color: var(--red); }
+  .chip { display: inline-block; font: 600 13px var(--mono); padding: 2px 8px; border-radius: 6px; margin-right: 8px; color: var(--text); background: #1a1f21; border: 1px solid var(--line-2); }
+  .chip.lit { color: #050606; background: var(--green); border-color: var(--green); box-shadow: 0 0 22px rgba(52,213,154,.55); }
+
+  /* fix */
+  .col { position: absolute; top: 76px; bottom: 32px; padding: 0; }
+  .label { font: 600 12px var(--mono); text-transform: uppercase; letter-spacing: .12em; color: var(--muted); margin-bottom: 12px; }
+  pre { margin: 0; padding: 20px 22px; border-radius: 12px; background: #08090a; border: 1px solid var(--line); font: 400 15px/1.65 var(--mono); color: #c9d3d0; white-space: pre; overflow: hidden; }
+  pre .k { color: #b69cff; } pre .s { color: var(--amber); } pre .c { color: #56636a; }
+  pre .hl { display: inline-block; margin: 0 -8px; padding: 0 8px; border-radius: 4px; background: rgba(255,122,122,.14); box-shadow: inset 2px 0 0 var(--red); }
+  pre .ok { color: var(--green); }
+  .metric { position: absolute; display: flex; align-items: baseline; gap: 22px; }
+  .metric .from { font: 700 64px Inter; letter-spacing: -.04em; color: var(--red); }
+  .metric .arrow { font-size: 40px; color: var(--muted); }
+  .metric .to { font: 700 96px Inter; letter-spacing: -.05em; color: var(--green); text-shadow: 0 0 40px rgba(52,213,154,.35); }
+  .metric .unit { font-size: .45em; margin-left: 6px; letter-spacing: 0; }
+  .metric-sub { position: absolute; font: 400 15px var(--mono); color: var(--muted); }
+
+  .toast { position: absolute; padding: 14px 18px; border-radius: 12px; background: var(--panel-2); border: 1px solid rgba(52,213,154,.4); font: 500 15px var(--mono); box-shadow: 0 20px 50px rgba(0,0,0,.6); }
+  .toast span { color: var(--amber); margin-right: 10px; }
+
+  /* end */
+  .end { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+  .end h1 { margin: 22px 0 0; font-size: 76px; line-height: 1.02; letter-spacing: -.05em; font-weight: 700; max-width: 1100px;
+            background: linear-gradient(180deg, #fff 35%, #9fb3ad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .lanes { display: flex; gap: 12px; margin-top: 34px; }
+  .lanes .badge { font-size: 15px; padding: 7px 14px; }
+  .cmd { margin-top: 34px; font: 500 22px var(--mono); padding: 16px 24px; border-radius: 12px; background: #08090a; border: 1px solid var(--line-2); }
+  .cmd b { color: var(--green); font-weight: 500; }
+  .brand { position: absolute; bottom: 48px; left: 0; right: 0; text-align: center; font: 500 15px var(--mono); color: var(--muted); }
+  .brand b { color: var(--green); font-weight: 600; }
+
+  /* overlay */
+  .caption { position: absolute; left: 56px; bottom: 44px; max-width: 900px; font-size: 30px; font-weight: 600; letter-spacing: -.02em; line-height: 1.2;
+             padding: 14px 20px; border-radius: 12px; background: rgba(5,6,6,.82); border: 1px solid var(--line-2); backdrop-filter: blur(8px); }
+  .caption .step { display: block; font: 600 12px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--green); margin-bottom: 6px; }
+  .progress { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--green); box-shadow: 0 0 12px var(--green); }
+  .vignette { position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 180px rgba(0,0,0,.7); }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="bg"><div class="grid"></div><div class="glow"></div></div>
+  <div id="world">
+
+    <!-- 1. the bug -->
+    <section class="scene" id="s-app">
+      <div class="win" style="left:220px; top:110px; width:1160px; height:680px">
+        <div class="bar"><i></i><i></i><i></i><span class="url">profiles-app · branch <b>production</b></span></div>
+        <div class="hero"><div class="eyebrow">Team directory</div><h2>Who's who</h2></div>
+        <div class="card" id="ada" style="left:40px; top:300px">
+          <div class="av" id="ada-av" style="background:#34d59a">AL</div>
+          <div><div class="nm">Ada Lovelace</div><div class="rl">Analytical engines</div>
+            <div><span class="pill" id="ada-pill"><i></i>no photo</span><span class="el" id="ada-el"></span></div></div>
+        </div>
+        <div class="card" style="left:400px; top:300px">
+          <div class="av" style="background:#7cc4ff">ED</div>
+          <div><div class="nm">Edsger Dijkstra</div><div class="rl">Shortest paths</div><span class="pill"><i></i>no photo</span></div>
+        </div>
+        <div class="card" style="left:760px; top:300px">
+          <div class="av" style="background:#f5b84b">GH</div>
+          <div><div class="nm">Grace Hopper</div><div class="rl">Compilers</div><span class="pill"><i></i>no photo</span></div>
+        </div>
+        <div class="card" style="left:40px; top:440px">
+          <div class="av" style="background:#ff8fa3">KJ</div>
+          <div><div class="nm">Katherine Johnson</div><div class="rl">Orbital mechanics</div><span class="pill"><i></i>no photo</span></div>
+        </div>
+        <div class="card" style="left:400px; top:440px">
+          <div class="av" style="background:#b69cff">LT</div>
+          <div><div class="nm">Linus Torvalds</div><div class="rl">Kernels</div><span class="pill"><i></i>no photo</span></div>
+        </div>
+        <div class="card" style="left:760px; top:440px">
+          <div class="av" style="background:#5eead4">MH</div>
+          <div><div class="nm">Margaret Hamilton</div><div class="rl">Flight software</div><span class="pill"><i></i>no photo</span></div>
+        </div>
+      </div>
+      <div class="photo" id="photo"></div>
+      <svg class="cursor" id="cursor" viewBox="0 0 24 24"><path d="M3 2l7 19 2.6-7.6L20 11z" fill="#fff" stroke="#050606" stroke-width="1.5" stroke-linejoin="round"/></svg>
+    </section>
+
+    <!-- 2. ask the agent -->
+    <section class="scene" id="s-agent">
+      <div class="win" style="left:240px; top:130px; width:1120px; height:640px">
+        <div class="bar"><i></i><i></i><i></i><span class="title">Coding agent · Neon MCP server + agent skills</span></div>
+        <div class="msg-user"><div class="who">You</div><span id="typed"></span><span class="caret" id="caret"></span></div>
+        <div class="agent-line" id="agent-line" style="top:300px"><span class="who" style="display:block">Agent</span>Checking the logs on <b style="color:var(--green)">production</b> across every service on the branch.</div>
+        <div class="tool" id="tool" style="top:420px"><span class="p">$</span> neon logs query --branch production --since 15m <span class="spin" id="spin"></span></div>
+      </div>
+    </section>
+
+    <!-- 3. one log stream -->
+    <section class="scene" id="s-logs">
+      <div class="win" style="left:110px; top:84px; width:1380px; height:732px">
+        <div class="bar"><i></i><i></i><i></i><span class="title">neon logs query</span></div>
+        <div class="logs-h"><h3>One branch, one log stream</h3><div>--branch production · 15:15:31Z to 15:15:33Z UTC · 8 records</div></div>
+        <div class="legend"><span class="badge storage">Object Storage</span><span class="badge function">Functions</span><span class="badge postgres">Lakebase Postgres</span></div>
+        <div id="rows"></div>
+      </div>
+    </section>
+
+    <!-- 4. cause and fix -->
+    <section class="scene" id="s-fix">
+      <div class="win" style="left:130px; top:100px; width:1340px; height:700px">
+        <div class="bar"><i></i><i></i><i></i><span class="title">Agent · root cause and fix</span></div>
+        <div class="col" style="left:36px; width:620px">
+          <div class="label">Trigger on profiles</div>
+<pre><span class="c">-- db/002_avatar_change_counter.sql</span>
+<span class="k">IF</span> NEW.avatar_key <span class="k">IS DISTINCT FROM</span> OLD.avatar_key <span class="k">THEN</span>
+  <span class="k">INSERT INTO</span> profile_events ...;
+  NEW.avatar_changes := (
+    <span class="hl"><span class="k">SELECT</span> count(*) <span class="k">FROM</span> profile_events</span>
+     <span class="k">WHERE</span> profile_id = NEW.id
+       <span class="k">AND</span> kind = <span class="s">'avatar_changed'</span>
+  );
+<span class="k">END IF</span>;</pre>
+          <div class="label" style="margin-top:22px">EXPLAIN ANALYZE on production</div>
+<pre id="explain"><span class="k">Parallel Seq Scan</span> on profile_events
+  Rows Removed by Filter: <span class="s">16,000,001</span>
+  Execution Time: <span style="color:var(--red)">~860 ms</span>  <span class="c">(onupload allows 500 ms)</span></pre>
+        </div>
+        <div class="col" style="left:690px; width:614px">
+          <div class="label">Tested on a branch</div>
+<pre id="fixcmd"><span class="ok">$</span> neon branches create --name fix-avatar-timeout
+
+<span class="k">CREATE INDEX CONCURRENTLY</span>
+  profile_events_profile_id_kind_idx
+  <span class="k">ON</span> profile_events (profile_id, kind);</pre>
+        </div>
+        <div class="metric" id="metric" style="left:722px; top:440px">
+          <span class="from">860<span class="unit">ms</span></span><span class="arrow">→</span><span class="to" id="to">860<span class="unit">ms</span></span>
+        </div>
+        <div class="metric-sub" id="metric-sub" style="left:726px; top:600px">avatar update on fix-avatar-timeout · Index Only Scan</div>
+      </div>
+    </section>
+
+    <!-- 5. it works -->
+    <section class="scene" id="s-done">
+      <div class="win" style="left:220px; top:110px; width:1160px; height:680px">
+        <div class="bar"><i></i><i></i><i></i><span class="url">profiles-app · branch <b>fix-avatar-timeout</b></span></div>
+        <div class="hero"><div class="eyebrow">Team directory</div><h2>Who's who</h2></div>
+        <div class="card" id="ada2" style="left:40px; top:300px">
+          <div class="av busy" id="ada2-av" style="background:#34d59a">AL</div>
+          <div><div class="nm">Ada Lovelace</div><div class="rl">Analytical engines</div><span class="pill processing" id="ada2-pill"><i></i>processing</span></div>
+        </div>
+        <div class="card" style="left:400px; top:300px"><div class="av" style="background:#7cc4ff">ED</div><div><div class="nm">Edsger Dijkstra</div><div class="rl">Shortest paths</div><span class="pill"><i></i>no photo</span></div></div>
+        <div class="card" style="left:760px; top:300px"><div class="av" style="background:#f5b84b">GH</div><div><div class="nm">Grace Hopper</div><div class="rl">Compilers</div><span class="pill"><i></i>no photo</span></div></div>
+        <div class="card" style="left:40px; top:440px"><div class="av" style="background:#ff8fa3">KJ</div><div><div class="nm">Katherine Johnson</div><div class="rl">Orbital mechanics</div><span class="pill"><i></i>no photo</span></div></div>
+        <div class="card" style="left:400px; top:440px"><div class="av" style="background:#b69cff">LT</div><div><div class="nm">Linus Torvalds</div><div class="rl">Kernels</div><span class="pill"><i></i>no photo</span></div></div>
+        <div class="card" style="left:760px; top:440px"><div class="av" style="background:#5eead4">MH</div><div><div class="nm">Margaret Hamilton</div><div class="rl">Flight software</div><span class="pill"><i></i>no photo</span></div></div>
+      </div>
+      <div class="toast" id="done-toast" style="left:660px; top:180px"><span>onupload</span>avatar ready for profile ada</div>
+    </section>
+
+    <!-- 6. end card -->
+    <section class="scene" id="s-end">
+      <div class="end">
+        <div class="eyebrow">Postgres logs on Neon</div>
+        <h1>Debug your whole backend from one log stream</h1>
+        <div class="lanes"><span class="badge storage">Object Storage</span><span class="badge function">Functions</span><span class="badge postgres">Lakebase Postgres</span></div>
+        <div class="cmd"><b>$</b> neon logs query --branch production</div>
+      </div>
+      <div class="brand">built on <b>Neon</b></div>
+    </section>
+  </div>
+
+  <div class="caption" id="caption"></div>
+  <div class="vignette"></div>
+  <div class="progress" id="progress"></div>
+</div>
+
+<script>
+  const DURATION = 33;
+  const $ = (id) => document.getElementById(id);
+  const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+  const ease = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+  const prog = (t, a, b) => clamp((t - a) / (b - a));
+
+  const silhouette = (bg) =>
+    '<svg viewBox="0 0 76 76" width="76" height="76"><rect width="76" height="76" fill="' + bg + '"/>' +
+    '<circle cx="38" cy="30" r="13" fill="#0d3b2c"/><path d="M10 76c4-17 15-25 28-25s24 8 28 25z" fill="#0d3b2c"/></svg>';
+  $('photo').innerHTML = silhouette('#9be8c9');
+
+  const scenes = [
+    { id: 's-app', a: 0, b: 5.2 },
+    { id: 's-agent', a: 5.2, b: 10 },
+    { id: 's-logs', a: 10, b: 18.6 },
+    { id: 's-fix', a: 18.6, b: 25.2 },
+    { id: 's-done', a: 25.2, b: 29.4 },
+    { id: 's-end', a: 29.4, b: 33 },
+  ];
+
+  // Camera keyframes: focus point (x, y) in stage px and zoom s. Same t twice = hard cut.
+  const cam = [
+    [0, 800, 450, 1], [1.9, 800, 450, 1], [2.9, 440, 470, 2.1], [5.2, 470, 480, 2.25],
+    [5.2, 800, 450, 1], [8.2, 800, 450, 1.0], [9.3, 800, 560, 1.18], [10, 800, 570, 1.2],
+    [10, 800, 450, 1], [13.6, 800, 450, 1], [14.5, 700, 650, 1.75], [15.6, 720, 650, 1.75], [16.3, 935, 690, 1.5], [18.6, 945, 690, 1.55],
+    [18.6, 800, 450, 1], [20.6, 800, 450, 1], [21.4, 1060, 560, 1.45], [24.4, 1060, 560, 1.5], [25.2, 1060, 560, 1.5],
+    [25.2, 800, 450, 1], [26, 800, 450, 1], [26.8, 600, 440, 1.5], [28.6, 620, 435, 1.55], [29.4, 620, 435, 1.55],
+    [29.4, 800, 450, 1.08], [33, 800, 450, 1],
+  ];
+
+  const captions = [
+    [0.4, 5.0, 'The bug', 'Uploads succeed. Avatars never update.'],
+    [5.5, 9.9, 'Ask the agent', 'One prompt. It goes straight to the logs.'],
+    [10.3, 13.5, 'One log stream', 'Storage, Functions and Postgres, in order.'],
+    [13.7, 15.8, 'Functions', 'The Function only knows the update failed.'],
+    [15.9, 18.5, 'Lakebase Postgres', 'Postgres says why: a statement timeout from onupload.'],
+    [18.9, 21.2, 'Root cause', 'A trigger counts 16M rows on every avatar change.'],
+    [21.3, 25.0, 'Fix on a branch', 'Add an index. Test it on a branch first.'],
+    [25.5, 29.2, 'Fixed', 'Same upload. The avatar is ready.'],
+  ];
+
+  const rows = [
+    ['15:15:31.382', 'storage', 'Object Storage', 'PUT uploads/ada/34ba6467….png', '200 · 5.4 KB · 88 ms'],
+    ['15:15:31.470', 'function', 'Functions', 'uploaded uploads/ada/34ba6467….png', 'app'],
+    ['15:15:31.532', 'function', 'Functions', 'processing avatar uploads/ada/34ba6467….png', 'onupload'],
+    ['15:15:31.663', 'storage', 'Object Storage', 'GET uploads/ada/34ba6467….png', '200 · 5.4 KB · 38 ms'],
+    ['15:15:32.051', 'storage', 'Object Storage', 'PUT avatars/ada/34ba6467…-256.png', '200 · 4.8 KB · 129 ms'],
+    ['15:15:32.090', 'function', 'Functions', 'resized to 256x256: avatars/ada/34ba6467…-256.png', 'onupload'],
+    ['15:15:32.665', 'function', 'Functions', 'ERROR avatar update failed for profile ada', 'onupload', true],
+    ['15:15:32.856', 'postgres', 'Lakebase Postgres', null, null, true],
+  ];
+  // Rows sit at window top 84 + 150 + i * 56; window left is 110.
+  $('rows').innerHTML = rows.map((r, i) => {
+    const msg = r[3] === null
+      ? '<span class="chip" id="c-sql">sqlstate=[57014]</span><span class="chip" id="c-app">app=[onupload]</span>ERROR: canceling statement due to statement timeout'
+      : r[3] + '<small>' + r[4] + '</small>';
+    return '<div class="row' + (r[5] ? ' err' : '') + '" id="r' + i + '" style="top:' + (150 + i * 56) + 'px">' +
+      '<span class="t">' + r[0] + '</span><span class="badge ' + r[1] + '">' + r[2] + '</span><span class="m">' + msg + '</span></div>';
+  }).join('');
+
+  const prompt = 'Users say uploading a profile picture succeeds but their avatar never updates. Check the logs on the production branch and find out why. Test any fix on a branch first.';
+
+  function camera(t) {
+    let i = 0;
+    while (i < cam.length - 1 && cam[i + 1][0] <= t) i++;
+    const k0 = cam[i], k1 = cam[Math.min(i + 1, cam.length - 1)];
+    const p = k1[0] === k0[0] ? 1 : ease(clamp((t - k0[0]) / (k1[0] - k0[0])));
+    const x = k0[1] + (k1[1] - k0[1]) * p, y = k0[2] + (k1[2] - k0[2]) * p, s = k0[3] + (k1[3] - k0[3]) * p;
+    $('world').style.transform = 'translate(' + (800 - x * s) + 'px,' + (450 - y * s) + 'px) scale(' + s + ')';
+  }
+
+  function render(t) {
+    camera(t);
+    for (const s of scenes) {
+      const fade = Math.min(prog(t, s.a, s.a + 0.35), 1 - prog(t, s.b - 0.3, s.b));
+      $(s.id).style.opacity = t >= s.a && t < s.b ? fade : 0;
+    }
+
+    // 1. drag a photo onto Ada, then it sits on processing
+    const drag = ease(prog(t, 0.5, 1.8));
+    const px = 1240 + (278 - 1240) * drag, py = 760 + (432 - 760) * drag - Math.sin(drag * Math.PI) * 120;
+    const dropped = t >= 1.9;
+    $('photo').style.cssText = 'left:' + px + 'px;top:' + py + 'px;opacity:' + (dropped ? 0 : prog(t, 0.3, 0.6)) + ';transform:scale(' + (1 - drag * 0.15) + ')';
+    $('cursor').style.cssText = 'left:' + (px + 52) + 'px;top:' + (py + 52) + 'px;opacity:' + (t > 2.4 ? 0 : prog(t, 0.3, 0.6));
+    $('ada').classList.toggle('hot', drag > 0.85 && !dropped);
+    $('ada-av').classList.toggle('busy', dropped);
+    $('ada-pill').className = 'pill' + (dropped ? ' processing' : '');
+    $('ada-pill').innerHTML = '<i></i>' + (dropped ? 'processing' : 'no photo');
+    const secs = dropped ? Math.floor((t - 1.9) * 140) : 0;
+    $('ada-el').textContent = dropped ? Math.floor(secs / 60) + 'm ' + (secs % 60) + 's' : '';
+
+    // 2. type the prompt, then the tool call
+    const n = Math.round(prompt.length * prog(t, 5.6, 7.7));
+    $('typed').textContent = prompt.slice(0, n);
+    $('caret').style.opacity = t < 8 && Math.floor(t * 2.5) % 2 === 0 ? 1 : 0;
+    $('agent-line').style.opacity = prog(t, 8.0, 8.3);
+    $('tool').style.opacity = prog(t, 8.5, 8.8);
+    $('tool').style.transform = 'translateY(' + (1 - ease(prog(t, 8.5, 8.9))) * 12 + 'px)';
+    $('spin').textContent = t < 9.6 ? '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'[Math.floor(t * 12) % 10] + ' querying' : '8 records';
+
+    // 3. rows stream in, then the two errors light up
+    rows.forEach((_, i) => {
+      const p = ease(prog(t, 10.4 + i * 0.36, 10.7 + i * 0.36));
+      const el = $('r' + i);
+      el.style.opacity = p;
+      el.style.transform = 'translateX(' + (1 - p) * -24 + 'px)';
+      const dim = (t > 13.9 && i < 6) ? 0.35 : 1;
+      el.style.filter = 'opacity(' + (t > 15.9 && i === 6 ? 0.45 : dim) + ')';
+    });
+    $('c-sql').classList.toggle('lit', t > 16.5);
+    $('c-app').classList.toggle('lit', t > 17.0);
+
+    // 4. root cause, then fix numbers
+    $('explain').style.opacity = prog(t, 19.6, 20.0);
+    $('fixcmd').style.opacity = prog(t, 20.4, 20.8);
+    $('metric').style.opacity = prog(t, 21.2, 21.5);
+    const ms = Math.round(860 - (860 - 19) * ease(prog(t, 21.8, 23.2)));
+    $('to').innerHTML = ms + '<span class="unit">ms</span>';
+    $('metric-sub').style.opacity = prog(t, 23.2, 23.6);
+
+    // 5. avatar lands
+    const ready = t > 26.6;
+    $('ada2-av').classList.toggle('busy', !ready);
+    $('ada2-av').classList.toggle('ready', ready);
+    $('ada2-av').innerHTML = ready ? silhouette('#9be8c9') : 'AL';
+    $('ada2-pill').className = 'pill ' + (ready ? 'ready' : 'processing');
+    $('ada2-pill').innerHTML = '<i></i>' + (ready ? 'up to date' : 'processing');
+    const tp = ease(prog(t, 26.9, 27.3));
+    $('done-toast').style.opacity = tp;
+    $('done-toast').style.transform = 'translateY(' + (1 - tp) * 14 + 'px)';
+
+    // overlay
+    const c = captions.find(([a, b]) => t >= a && t < b);
+    const cap = $('caption');
+    if (c) {
+      cap.innerHTML = '<span class="step">' + c[2] + '</span>' + c[3];
+      cap.style.opacity = Math.min(prog(t, c[0], c[0] + 0.3), 1 - prog(t, c[1] - 0.25, c[1]));
+    } else cap.style.opacity = 0;
+    $('progress').style.width = (t / DURATION) * 100 + '%';
+  }
+
+  function fit() {
+    const s = Math.min(innerWidth / 1600, innerHeight / 900);
+    $('stage').style.transform = 'scale(' + s + ')';
+  }
+  addEventListener('resize', fit);
+  fit();
+
+  // ?t=12.5 freezes on one frame. Click or space pauses.
+  const fixed = new URLSearchParams(location.search).get('t');
+  if (fixed !== null) render(parseFloat(fixed));
+  else {
+    let paused = false, offset = 0, last = performance.now();
+    const toggle = () => { paused = !paused; };
+    addEventListener('click', toggle);
+    addEventListener('keydown', (e) => { if (e.code === 'Space') toggle(); });
+    const loop = (now) => {
+      if (!paused) offset += (now - last) / 1000;
+      last = now;
+      render(offset % DURATION);
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  }
+</script>
+</body>
+</html>

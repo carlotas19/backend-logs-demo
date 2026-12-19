@@ -1,0 +1,26 @@
+{
+  "name": "backend-logs-demo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "neon dev",
+    "deploy": "neon deploy",
+    "setup": "node scripts/setup.mjs",
+    "reset": "node scripts/setup.mjs --reset",
+    "photos": "node scripts/make-photos.mjs",
+    "timeline": "node scripts/timeline.mjs"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1190.0",
+    "@neon/config": "^1.18.1",
+    "@neon/functions": "^0.11.0",
+    "hono": "^4.13.27",
+    "jimp": "^2.3.1",
+    "neon": "^9.22.2",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1",
+    "typescript": "^7.2.0-dev.20261215.1"
+  }
+}
