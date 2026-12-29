@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>A branch is a copy of your whole backend</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<style>
+  :root { --bg: #000; --bg1: #0D0E0F; --border: #303236; --border-strong: #494B50; --fg: #fff; --fg5: #AFB1B6; --fg6: #94979E; --fg7: #797D86; --fg9: #494B50;
+          --green: #39A57D; --green-hi: #34D59A; --warn: #DF6B6B; --warn-soft: #F69898; --mono: 'Geist Mono', ui-monospace, monospace; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  body { display: grid; place-items: center; font-family: Inter, system-ui, sans-serif; color: var(--fg); -webkit-font-smoothing: antialiased; }
+  #stage { position: relative; width: 1600px; height: 900px; overflow: hidden; background: var(--bg); flex: none; }
+  .grid { position: absolute; inset: 0; background-image: linear-gradient(to right, rgba(255,255,255,.05) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,.05) 1px, transparent 1px);
+          background-size: 40px 40px; mask-image: radial-gradient(ellipse 75% 75% at 50% 50%, #000 35%, transparent 85%); }
+  svg#lines { position: absolute; inset: 0; overflow: visible; }
+
+  .pill { position: absolute; height: 44px; padding: 0 18px; border-radius: 9999px; display: inline-flex; align-items: center; gap: 10px;
+          font: 600 18px var(--mono); letter-spacing: -0.04em; white-space: nowrap; transform-origin: left center; }
+  .pill.active { background: var(--fg); color: #000; }
+  .pill.default { border: 1px solid var(--border-strong); color: var(--fg); }
+
+  .chip { position: absolute; width: 176px; height: 58px; display: flex; align-items: center; gap: 12px; padding: 0 16px;
+          background: var(--bg1); border: 1px solid var(--border); border-radius: 2px; font: 500 15px Inter; color: var(--fg); }
+  .chip svg { flex: none; color: var(--fg5); }
+  .chip.copy { border-style: dashed; border-color: rgba(57,165,125,.7); }
+  .chip.broken { border: 1px solid rgba(223,107,107,.75); background: rgba(223,107,107,.12); color: var(--warn-soft); }
+  .chip.broken svg { color: var(--warn); }
+  .chip .x { margin-left: auto; font: 600 13px var(--mono); color: var(--warn); }
+
+  .note { position: absolute; font: 400 15px var(--mono); color: var(--fg6); letter-spacing: -0.02em; white-space: nowrap; }
+  .note b { color: var(--fg); font-weight: 500; }
+  .note .g { color: var(--green-hi); }
+  .note.ok { color: var(--green-hi); }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="grid"></div>
+  <svg id="lines" width="1600" height="900">
+    <line id="main" x1="150" y1="260" x2="1250" y2="260" stroke="#39A57D" stroke-width="1.5" />
+    <circle id="pin" cx="150" cy="260" r="4.5" fill="#000" stroke="#39A57D" stroke-width="1.5" />
+    <clipPath id="childClip"><rect id="childClipRect" x="0" y="0" width="0" height="900" /></clipPath>
+    <path id="child" d="M 230 260 L 230 560 A 30 30 0 0 0 260 590 L 1250 590" fill="none" stroke="#39A57D" stroke-width="1.5" stroke-dasharray="6 6" clip-path="url(#childClip)" />
+    <circle id="fork" cx="230" cy="260" r="5" fill="#000" stroke="#39A57D" stroke-width="1.5" />
+    <g id="ticks"></g>
+  </svg>
+
+  <div class="pill active" id="p-prod" style="left:1270px; top:238px">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
+    production
+  </div>
+  <div class="pill default" id="p-test" style="left:1270px; top:568px">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
+    test-branch
+  </div>
+
+  <div id="chips"></div>
+
+  <div class="note" id="n-create" style="left:262px; top:626px"><span class="g">$</span> <b>neon branches create</b> --name test-branch</div>
+  <div class="note" id="n-ready" style="left:262px; top:656px">ready in seconds</div>
+  <div class="note" id="n-cow" style="left:262px; top:686px">copy-on-write · nothing duplicated up front</div>
+  <div class="note" id="n-break" style="left:1270px; top:628px">break things here…</div>
+  <div class="note ok" id="n-ok" style="left:1270px; top:298px">✓ production doesn't notice</div>
+</div>
+
+<script>
+  const LOOP = 12;
+  const $ = (id) => document.getElementById(id);
+  const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+  const ease = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+  const back = (x) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
+  const prog = (t, a, b) => clamp((t - a) / (b - a));
+
+  const icons = {
+    postgres: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 10h16M10 10v10"/>',
+    storage: '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/>',
+    functions: '<path d="M13 3 5 14h6l-1 7 8-11h-6l1-7Z" stroke-linejoin="round"/>',
+    auth: '<circle cx="12" cy="9" r="4"/><path d="M5 20c1.3-3.3 3.9-5 7-5s5.7 1.7 7 5" stroke-linecap="round"/>',
+    ai: '<path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><rect x="7" y="7" width="10" height="10" rx="2"/>',
+  };
+  const services = [
+    ['postgres', 'Postgres'], ['storage', 'Object Storage'], ['functions', 'Functions'], ['auth', 'Auth'], ['ai', 'AI Gateway'],
+  ];
+  const X0 = 300, W = 176, GAP = 18, PROD_Y = 156, TEST_Y = 486, BROKEN = 2;
+  const chipHTML = (id, k, label, extra = '') =>
+    '<div class="chip" id="' + id + '"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">' + icons[k] + '</svg>' + label + extra + '</div>';
+  $('chips').innerHTML = services.map(([k, l], i) => chipHTML('pc' + i, k, l)).join('') +
+    services.map(([k, l], i) => chipHTML('tc' + i, k, l, i === BROKEN ? '<span class="x" id="x">✕</span>' : '')).join('');
+
+  const NS = 'http://www.w3.org/2000/svg';
+  const ticks = services.map((_, i) => {
+    const cx = X0 + i * (W + GAP) + W / 2;
+    const a = document.createElementNS(NS, 'line');
+    a.setAttribute('x1', cx); a.setAttribute('x2', cx); a.setAttribute('y1', PROD_Y + 58); a.setAttribute('y2', 260);
+    a.setAttribute('stroke', '#494B50'); a.setAttribute('stroke-width', '1');
+    const b = document.createElementNS(NS, 'line');
+    b.setAttribute('x1', cx); b.setAttribute('x2', cx); b.setAttribute('y1', TEST_Y + 58); b.setAttribute('y2', 590);
+    b.setAttribute('stroke', 'rgba(57,165,125,.6)'); b.setAttribute('stroke-width', '1'); b.setAttribute('stroke-dasharray', '3 4');
+    $('ticks').append(a, b);
+    return [a, b];
+  });
+
+  const pop = (el, p) => { el.style.opacity = clamp(p * 3); el.style.transform = 'scale(' + (0.85 + 0.15 * back(p)) + ')'; };
+
+  function render(t) {
+    const out = 1 - prog(t, 11.2, 11.9);
+    // production line, pill and its services
+    const m = ease(prog(t, 0.2, 1.3));
+    $('main').setAttribute('x2', 150 + 1100 * m);
+    $('main').setAttribute('opacity', out);
+    $('pin').setAttribute('opacity', prog(t, 0, 0.2) * out);
+    pop($('p-prod'), prog(t, 1.1, 1.45));
+    $('p-prod').style.opacity = clamp(prog(t, 1.1, 1.45) * 3) * out;
+    services.forEach((_, i) => {
+      const p = prog(t, 1.3 + i * 0.12, 1.7 + i * 0.12);
+      const el = $('pc' + i);
+      el.style.left = X0 + i * (W + GAP) + 'px';
+      el.style.top = PROD_Y + (1 - ease(p)) * 10 + 'px';
+      el.style.opacity = p * out;
+      ticks[i][0].setAttribute('opacity', p * out);
+    });
+
+    // fork and the dashed child branch
+    $('fork').setAttribute('opacity', (t > 2.3 ? 1 : 0) * out);
+    $('fork').setAttribute('r', 5 * (t > 2.3 ? back(prog(t, 2.3, 2.6)) : 0));
+    const c = ease(prog(t, 2.5, 3.6));
+    $('childClipRect').setAttribute('width', 230 + 1030 * c);
+    $('childClipRect').setAttribute('y', 0);
+    $('child').setAttribute('opacity', out);
+    $('p-test').style.opacity = clamp(prog(t, 3.45, 3.8) * 3) * out;
+    $('p-test').style.transform = 'scale(' + (0.85 + 0.15 * back(prog(t, 3.45, 3.8))) + ')';
+    $('n-create').style.opacity = prog(t, 2.4, 2.8) * out;
+    $('n-ready').style.opacity = prog(t, 3.6, 3.9) * out;
+
+    // every service comes along: copies slide down from production
+    services.forEach((_, i) => {
+      const p = ease(prog(t, 3.9 + i * 0.12, 4.7 + i * 0.12));
+      const el = $('tc' + i);
+      el.style.left = X0 + i * (W + GAP) + 'px';
+      el.style.top = PROD_Y + (TEST_Y - PROD_Y) * p + 'px';
+      el.style.opacity = (p > 0 ? 0.35 + 0.65 * p : 0) * out;
+      const broken = i === BROKEN && t > 7.0;
+      el.className = 'chip ' + (broken ? 'broken' : 'copy');
+      ticks[i][1].setAttribute('opacity', prog(t, 4.6 + i * 0.12, 4.9 + i * 0.12) * out);
+    });
+    $('n-cow').style.opacity = prog(t, 5.2, 5.6) * out;
+
+    // break something on the branch; production is untouched
+    $('n-break').style.opacity = prog(t, 6.4, 6.8) * out;
+    $('x').style.opacity = prog(t, 7.0, 7.2);
+    const shake = t > 7.0 && t < 7.4 ? Math.sin((t - 7.0) * 60) * 4 * (1 - prog(t, 7.0, 7.4)) : 0;
+    $('tc' + BROKEN).style.transform = 'translateX(' + shake + 'px)';
+    $('n-ok').style.opacity = prog(t, 7.9, 8.3) * out;
+  }
+
+  function fit() { $('stage').style.transform = 'scale(' + Math.min(innerWidth / 1600, innerHeight / 900) + ')'; }
+  addEventListener('resize', fit); fit();
+
+  // ?t=9 freezes one frame. Click or space pauses.
+  const fixed = new URLSearchParams(location.search).get('t');
+  if (fixed !== null) render(parseFloat(fixed));
+  else {
+    let paused = false, clock = 0, last = performance.now();
+    addEventListener('click', () => (paused = !paused));
+    addEventListener('keydown', (e) => { if (e.code === 'Space') paused = !paused; });
+    const loop = (now) => { if (!paused) clock += (now - last) / 1000; last = now; render(clock % LOOP); requestAnimationFrame(loop); };
+    requestAnimationFrame(loop);
+  }
+</script>
+</body>
+</html>

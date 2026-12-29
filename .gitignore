@@ -4,3 +4,4 @@ node_modules/
 .neon
 timeline.html
 clip/frames/
+visual/frames/

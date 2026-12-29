@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Every service, one log stream</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<style>
+  :root { --bg: #050606; --panel: #0d0f10; --line: #1e2325; --line-2: #2a3033; --text: #f1f5f4; --muted: #7d8a8f;
+          --green: #34d59a; --amber: #f5b84b; --blue: #7cc4ff; --purple: #b69cff; --red: #ff7a7a; --mono: 'JetBrains Mono', ui-monospace, monospace; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  body { display: grid; place-items: center; font-family: Inter, system-ui, sans-serif; color: var(--text); -webkit-font-smoothing: antialiased; }
+  #stage { position: relative; width: 1600px; height: 900px; overflow: hidden; background: var(--bg); flex: none; }
+  .grid { position: absolute; inset: 0; background-image: linear-gradient(to right, rgba(255,255,255,.035) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,.035) 1px, transparent 1px);
+          background-size: 64px 64px; mask-image: radial-gradient(ellipse 70% 70% at 50% 50%, #000 30%, transparent 80%); }
+  .glow { position: absolute; left: 860px; top: 470px; width: 1200px; height: 900px; transform: translate(-50%, -50%);
+          background: radial-gradient(closest-side, rgba(52,213,154,.12), transparent 70%); }
+  .label { position: absolute; font: 600 12px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+
+  .svc { position: absolute; left: 110px; width: 270px; height: 84px; display: flex; align-items: center; gap: 14px; padding: 0 18px;
+         border-radius: 14px; background: var(--panel); border: 1px solid var(--line-2); }
+  .svc .ic { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; border: 1px solid currentColor; background: color-mix(in srgb, currentColor 10%, transparent); }
+  .svc .nm { font-size: 17px; font-weight: 600; color: var(--text); }
+  .svc .sub { font: 400 12px var(--mono); color: var(--muted); margin-top: 3px; }
+  .svc .pulse { position: absolute; inset: -1px; border-radius: 14px; border: 1px solid currentColor; opacity: 0; }
+
+  svg#wires { position: absolute; inset: 0; overflow: visible; }
+
+  .stream { position: absolute; left: 640px; top: 170px; width: 420px; height: 600px; border-radius: 16px; background: rgba(13,15,16,.95); border: 1px solid var(--line-2); overflow: hidden; }
+  .stream .hd { height: 52px; display: flex; align-items: center; gap: 10px; padding: 0 18px; border-bottom: 1px solid var(--line); font: 500 13px var(--mono); color: var(--muted); }
+  .stream .hd b { color: var(--green); font-weight: 500; }
+  .stream .hd .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px var(--green); }
+  .rows { position: absolute; left: 0; right: 0; top: 52px; bottom: 0; overflow: hidden; }
+  .row { position: absolute; left: 12px; right: 12px; height: 36px; display: flex; align-items: center; gap: 10px; padding: 0 10px; border-radius: 8px;
+         font: 400 13px var(--mono); color: #c9d3d0; white-space: nowrap; border: 1px solid transparent; }
+  .row i { flex: none; width: 7px; height: 7px; border-radius: 2px; }
+  .row span { overflow: hidden; text-overflow: ellipsis; }
+  .row.err { color: var(--red); background: rgba(255,99,99,.06); }
+  .row.lit { border-color: rgba(255,122,122,.6); background: rgba(255,99,99,.14); box-shadow: 0 0 24px rgba(255,99,99,.25); }
+  .scan { position: absolute; left: 0; right: 0; height: 2px; background: var(--green); box-shadow: 0 0 18px 3px rgba(52,213,154,.6); opacity: 0; }
+  .fade { position: absolute; left: 0; right: 0; bottom: 0; height: 120px; background: linear-gradient(transparent, rgba(13,15,16,1)); }
+
+  .agent { position: absolute; left: 1166px; top: 230px; width: 380px; height: 480px; border-radius: 16px; background: rgba(13,15,16,.95); border: 1px solid var(--line-2); overflow: hidden; }
+  .agent .hd { height: 52px; display: flex; align-items: center; gap: 10px; padding: 0 18px; border-bottom: 1px solid var(--line); font: 600 13px Inter; color: var(--muted); }
+  .agent .body { padding: 20px; }
+  .ask { padding: 14px 16px; border-radius: 12px; background: #151819; border: 1px solid var(--line-2); font-size: 17px; min-height: 52px; }
+  .ask.idle { color: #56636a; }
+  .caret { display: inline-block; width: 2px; height: 19px; background: var(--green); vertical-align: -3px; margin-left: 2px; }
+  .cmd { margin-top: 14px; font: 500 14px var(--mono); color: var(--text); padding: 12px 14px; border-radius: 10px; background: #08090a; border: 1px solid var(--line); }
+  .cmd b { color: var(--green); font-weight: 500; }
+  .ans { margin-top: 18px; display: grid; gap: 10px; }
+  .ans div { display: flex; gap: 10px; align-items: flex-start; font-size: 14.5px; line-height: 1.4; color: #c9d3d0; }
+  .ans i { flex: none; margin-top: 5px; width: 8px; height: 8px; border-radius: 2px; }
+  .ans .ok { margin-top: 6px; padding: 12px 14px; border-radius: 10px; border: 1px solid rgba(52,213,154,.4); background: rgba(52,213,154,.08); color: var(--text); }
+  .ans .ok b { color: var(--green); }
+  .vignette { position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 200px rgba(0,0,0,.75); }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="grid"></div><div class="glow"></div>
+  <svg id="wires" width="1600" height="900"></svg>
+
+  <div class="label" style="left:110px; top:140px">Services on the branch</div>
+  <div class="label" style="left:640px; top:140px">One log stream</div>
+  <div class="label" style="left:1166px; top:200px">Your agent</div>  <div id="svcs"></div>
+
+  <div class="stream">
+    <div class="hd"><span class="dot"></span>branch <b>production</b></div>
+    <div class="rows" id="rows"><div class="scan" id="scan"></div></div>
+    <div class="fade"></div>
+  </div>
+
+  <div class="agent">
+    <div class="hd">Coding agent · Neon MCP</div>
+    <div class="body">
+      <div class="ask" id="ask"></div>
+      <div class="cmd" id="cmd"><b>$</b> neon logs query --since 15m</div>
+      <div class="ans" id="ans">
+        <div id="a1"><i style="background:var(--green)"></i><span>Postgres <b>57014</b>: statement timeout from <b>onupload</b></span></div>
+        <div id="a2"><i style="background:var(--amber)"></i><span>Function <b>onupload</b>: avatar update failed</span></div>
+        <div class="ok" id="a3"><span><b>Found it.</b> A trigger scans 16M rows. Added an index on a branch: 860 ms → 19 ms.</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="vignette"></div>
+</div>
+
+<script>
+  const LOOP = 18, GAP = 0.5, ROW_H = 40, VISIBLE = 14;
+  const $ = (id) => document.getElementById(id);
+  const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+  const ease = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+  const prog = (t, a, b) => clamp((t - a) / (b - a));
+
+  const services = [
+    { id: 'postgres', name: 'Lakebase Postgres', sub: 'postgres · pgbouncer', color: '#34d59a', y: 220,
+      icon: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 10h16M10 10v10"/>' },
+    { id: 'function', name: 'Functions', sub: 'app · onupload', color: '#f5b84b', y: 360,
+      icon: '<path d="M13 3 5 14h6l-1 7 8-11h-6l1-7Z" stroke-linejoin="round"/>' },
+    { id: 'storage', name: 'Object Storage', sub: 'media', color: '#7cc4ff', y: 500,
+      icon: '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/>' },
+    { id: 'auth', name: 'Managed Better Auth', sub: 'sign-ins', color: '#b69cff', y: 640,
+      icon: '<circle cx="12" cy="9" r="4"/><path d="M5 20c1.3-3.3 3.9-5 7-5s5.7 1.7 7 5" stroke-linecap="round"/>' },
+  ];
+  const svcBy = Object.fromEntries(services.map((s) => [s.id, s]));
+
+  // 20 lines per loop, so the stream at t=LOOP matches t=0.
+  const pool = [
+    ['storage', 'PUT uploads/ada/34ba….png 200'],
+    ['function', 'app  uploaded uploads/ada/34ba….png'],
+    ['auth', 'sign_in  user 8f2c… ok'],
+    ['postgres', 'pgbouncer  stats: 14 xacts/s, 2 ms avg'],
+    ['function', 'onupload  processing avatar …/34ba….png'],
+    ['storage', 'GET uploads/ada/34ba….png 200'],
+    ['auth', 'sign_up  user 1d07… ok'],
+    ['storage', 'PUT avatars/ada/34ba…-256.png 200'],
+    ['function', 'onupload  resized to 256x256'],
+    ['function', 'app  GET /api/profiles 200'],
+    ['storage', 'GET avatars/grace/77d1…-256.png 200'],
+    ['auth', 'sign_in  user 3a9e… ok'],
+    ['postgres', 'pgbouncer  stats: 11 xacts/s, 3 ms avg'],
+    ['function', 'onupload  ERROR avatar update failed', true],
+    ['function', 'app  GET /api/profiles 200'],
+    ['postgres', 'ERROR 57014 statement timeout app=[onupload]', true],
+    ['storage', 'GET avatars/linus/02be…-256.png 200'],
+    ['auth', 'sign_in  user 8f2c… ok'],
+    ['function', 'app  GET /api/profiles 200'],
+    ['storage', 'PUT uploads/grace/9c41….png 200'],
+  ];
+  const ERR = [15, 13];
+
+  // Lines emitted so far: on for t<8 and t>=16, paused while the agent reads.
+  const emitted = (t) => (t < 8 ? t / GAP : t < 16 ? 8 / GAP : 8 / GAP + (t - 16) / GAP);
+  const landsAt = (k) => (k <= 16 ? k * GAP : 16 + (k - 16) * GAP);
+
+  $('svcs').innerHTML = services.map((s) =>
+    '<div class="svc" id="svc-' + s.id + '" style="top:' + (s.y - 42) + 'px;color:' + s.color + '">' +
+      '<span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">' + s.icon + '</svg></span>' +
+      '<div><div class="nm">' + s.name + '</div><div class="sub">' + s.sub + '</div></div><span class="pulse"></span></div>').join('');
+
+  const ENTRY = { x: 640, y: 262 };
+  const NS = 'http://www.w3.org/2000/svg';
+  const wires = $('wires');
+  const paths = {};
+  for (const s of services) {
+    const p = document.createElementNS(NS, 'path');
+    p.setAttribute('d', 'M380 ' + s.y + ' C 520 ' + s.y + ', 520 ' + ENTRY.y + ', ' + ENTRY.x + ' ' + ENTRY.y);
+    p.setAttribute('fill', 'none'); p.setAttribute('stroke', s.color); p.setAttribute('stroke-opacity', '.22'); p.setAttribute('stroke-width', '1.5');
+    wires.appendChild(p);
+    paths[s.id] = p;
+  }
+  const dots = [];
+  for (let i = 0; i < 4; i++) {
+    const c = document.createElementNS(NS, 'circle');
+    c.setAttribute('r', '5');
+    wires.appendChild(c);
+    dots.push(c);
+  }
+  // Agent → stream: the query arrow.
+  const defs = document.createElementNS(NS, 'defs');
+  defs.innerHTML = '<marker id="head" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="context-stroke"/></marker>';
+  wires.appendChild(defs);
+  const Q = { x0: 1164, x1: 1066, y: 392 };
+  const qBase = document.createElementNS(NS, 'path');
+  qBase.setAttribute('d', 'M' + Q.x0 + ' ' + Q.y + ' L ' + Q.x1 + ' ' + Q.y);
+  qBase.setAttribute('stroke-width', '2'); qBase.setAttribute('marker-end', 'url(#head)');
+  wires.appendChild(qBase);
+  const qFlow = document.createElementNS(NS, 'path');
+  qFlow.setAttribute('d', 'M' + Q.x0 + ' ' + Q.y + ' L ' + (Q.x1 + 8) + ' ' + Q.y);
+  qFlow.setAttribute('stroke', '#34d59a'); qFlow.setAttribute('stroke-width', '2'); qFlow.setAttribute('stroke-dasharray', '6 8');
+  wires.appendChild(qFlow);
+  const qDot = document.createElementNS(NS, 'circle');
+  qDot.setAttribute('r', '5'); qDot.setAttribute('fill', '#34d59a'); qDot.style.filter = 'drop-shadow(0 0 8px #34d59a)';
+  wires.appendChild(qDot);
+
+  const links = ERR.map(() => {
+    const p = document.createElementNS(NS, 'path');
+    p.setAttribute('fill', 'none'); p.setAttribute('stroke', '#ff7a7a'); p.setAttribute('stroke-width', '1.5'); p.setAttribute('stroke-dasharray', '4 6');
+    wires.appendChild(p);
+    return p;
+  });
+
+  const rowsEl = $('rows');
+  const rowEls = Array.from({ length: VISIBLE + 1 }, () => {
+    const d = document.createElement('div');
+    d.className = 'row';
+    rowsEl.appendChild(d);
+    return d;
+  });
+
+  const prompt = "Why aren't avatars updating?";
+
+  function render(t) {
+    const e = emitted(t);
+    const head = Math.floor(e), frac = e - head;
+
+    // Rows: newest on top, sliding down as each new line lands.
+    const lit = t > 11.6 && t < 16.2;
+    const rowTop = {};
+    rowEls.forEach((el, j) => {
+      const k = head - j;
+      const [svc, text, err] = pool[((k % 20) + 20) % 20];
+      const y = 10 + (j - 1 + ease(frac)) * ROW_H + ROW_H;
+      const isErr = !!err;
+      el.className = 'row' + (isErr ? ' err' : '') + (isErr && lit ? ' lit' : '');
+      el.innerHTML = '<i style="background:' + svcBy[svc].color + '"></i><span>' + text + '</span>';
+      el.style.top = (y - ROW_H) + 'px';
+      el.style.opacity = j === 0 ? ease(frac) : 1;
+      if (isErr) rowTop[((k % 20) + 20) % 20] = y - ROW_H;
+    });
+
+    // Dots fly from a service to the stream just before its line lands.
+    dots.forEach((c, i) => {
+      const k = head + i;
+      const at = landsAt(k);
+      const p = prog(t, at - 0.75, at);
+      const svc = pool[k % 20][0];
+      const path = paths[svc];
+      const pt = path.getPointAtLength(path.getTotalLength() * ease(p));
+      c.setAttribute('cx', pt.x); c.setAttribute('cy', pt.y);
+      c.setAttribute('fill', svcBy[svc].color);
+      c.style.filter = 'drop-shadow(0 0 6px ' + svcBy[svc].color + ')';
+      c.setAttribute('opacity', p > 0 && p < 1 ? 1 : 0);
+    });
+    services.forEach((s) => {
+      const next = head + 1, at = landsAt(next);
+      const firing = pool[next % 20][0] === s.id && t > at - 0.85 && t < at - 0.55;
+      $('svc-' + s.id).querySelector('.pulse').style.opacity = firing ? 0.8 : 0;
+    });
+
+    // Agent: idle, ask, query, scan, answer, back to idle.
+    const n = Math.round(prompt.length * prog(t, 8.3, 9.6));
+    const ask = $('ask');
+    if (t < 8.2 || t > 16.6) { ask.className = 'ask idle'; ask.textContent = 'Ask about your backend…'; }
+    else { ask.className = 'ask'; ask.innerHTML = prompt.slice(0, n) + (t < 10 ? '<span class="caret"></span>' : ''); }
+    const out = t > 16.2 ? 1 - prog(t, 16.2, 16.6) : 1;
+    $('cmd').style.opacity = prog(t, 9.9, 10.2) * out;
+    const querying = prog(t, 9.9, 10.2) * (1 - prog(t, 11.6, 12.0));
+    qBase.setAttribute('stroke', querying > 0.5 ? '#34d59a' : '#3a4246');
+    qFlow.setAttribute('opacity', querying);
+    qFlow.setAttribute('stroke-dashoffset', t * 40);
+    const qp = ((t - 9.9) % 0.7) / 0.7;
+    qDot.setAttribute('cx', Q.x0 + (Q.x1 + 10 - Q.x0) * qp);
+    qDot.setAttribute('cy', Q.y);
+    qDot.setAttribute('opacity', t > 9.9 && t < 11.6 ? 1 : 0);
+    const scanP = prog(t, 10.3, 11.6);
+    $('scan').style.top = (scanP * 560) + 'px';
+    $('scan').style.opacity = scanP > 0 && scanP < 1 ? 1 : 0;
+    $('a1').style.opacity = prog(t, 12.6, 12.9) * out;
+    $('a2').style.opacity = prog(t, 13.1, 13.4) * out;
+    $('a3').style.opacity = prog(t, 13.9, 14.3) * out;
+
+    // Dashed links from the two error rows to the agent's findings.
+    ERR.forEach((idx, i) => {
+      const top = rowTop[idx];
+      const show = lit && top !== undefined ? prog(t, 11.8 + i * 0.3, 12.3 + i * 0.3) * (1 - prog(t, 15.8, 16.2)) : 0;
+      if (top === undefined) { links[i].setAttribute('opacity', 0); return; }
+      const y0 = 170 + 52 + top + 18, x0 = 1048;
+      const y1 = 440 + i * 46, x1 = 1180;
+      links[i].setAttribute('d', 'M' + x0 + ' ' + y0 + ' C ' + (x0 + 50) + ' ' + y0 + ', ' + (x1 - 50) + ' ' + y1 + ', ' + x1 + ' ' + y1);
+      links[i].setAttribute('opacity', show);
+      links[i].setAttribute('stroke-dashoffset', -t * 30);
+    });
+  }
+
+  function fit() { $('stage').style.transform = 'scale(' + Math.min(innerWidth / 1600, innerHeight / 900) + ')'; }
+  addEventListener('resize', fit); fit();
+
+  // ?t=12 freezes one frame. Click or space pauses.
+  const fixed = new URLSearchParams(location.search).get('t');
+  if (fixed !== null) render(parseFloat(fixed));
+  else {
+    let paused = false, clock = 0, last = performance.now();
+    addEventListener('click', () => (paused = !paused));
+    addEventListener('keydown', (e) => { if (e.code === 'Space') paused = !paused; });
+    const loop = (now) => { if (!paused) clock += (now - last) / 1000; last = now; render(clock % LOOP); requestAnimationFrame(loop); };
+    requestAnimationFrame(loop);
+  }
+</script>
+</body>
+</html>
