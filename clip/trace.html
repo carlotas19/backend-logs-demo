@@ -1,0 +1,490 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Watch our agent trace a failed upload down to a Postgres timeout</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Geist+Mono:wght@500;600&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --bg: #050606; --panel: #0d0f10; --panel-2: #121516; --line: #1e2325; --line-2: #2a3033;
+    --text: #f1f5f4; --muted: #7d8a8f; --green: #34d59a; --green-work: #39A57D; --amber: #f5b84b; --blue: #7cc4ff; --red: #ff7a7a;
+    --mono: 'JetBrains Mono', ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  body { display: grid; place-items: center; font-family: Inter, system-ui, sans-serif; color: var(--text); -webkit-font-smoothing: antialiased; }
+  #stage { position: relative; width: 1600px; height: 900px; overflow: hidden; background: var(--bg); flex: none; }
+  .bg .grid { position: absolute; inset: 0;
+    background-image: linear-gradient(to right, rgba(255,255,255,.04) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,.04) 1px, transparent 1px);
+    background-size: 64px 64px; mask-image: radial-gradient(ellipse 75% 70% at 50% 45%, #000 25%, transparent 80%); }
+  .bg .glow { position: absolute; left: 50%; top: -380px; width: 1300px; height: 760px; transform: translateX(-50%);
+    background: radial-gradient(closest-side, rgba(52,213,154,.2), rgba(52,213,154,.04) 55%, transparent 75%); }
+  #view { position: absolute; left: 40px; top: 40px; width: 1080px; height: 820px; overflow: hidden; border-radius: 16px; border: 1px solid var(--line); }
+  #world { position: absolute; left: 0; top: 0; width: 1600px; height: 900px; transform-origin: 0 0; will-change: transform; }
+
+  /* agent */
+  .agent { position: absolute; left: 1144px; top: 40px; width: 416px; height: 820px; border-radius: 16px; background: rgba(13,15,16,.97); border: 1px solid var(--line-2);
+           display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 40px 120px -40px rgba(0,0,0,.9); }
+  .agent-hd { flex: none; height: 56px; display: flex; align-items: center; gap: 10px; padding: 0 18px; border-bottom: 1px solid var(--line); background: var(--panel-2); font-size: 15px; font-weight: 600; }
+  .agent-hd .st { margin-left: auto; display: flex; align-items: center; gap: 8px; font: 500 12px var(--mono); color: var(--muted); }
+  .agent-hd .st i { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px var(--green); }
+  .feed { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; padding: 6px 18px 20px; overflow: hidden; }
+  .ent { flex: none; overflow: hidden; }
+  .ent > div { margin-top: 14px; }
+  .msg-user { background: #1a1f21; border: 1px solid var(--line-2); border-radius: 12px; padding: 12px 14px; font-size: 15px; line-height: 1.45; }
+  .msg-user .who { display: block; font: 600 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+  .caret { display: inline-block; width: 2px; height: 17px; margin-left: 1px; vertical-align: -3px; background: var(--green); }
+  .think { position: relative; padding-left: 20px; font-size: 15px; line-height: 1.45; color: #c9d3d0; }
+  .think::before { content: ""; position: absolute; left: 2px; top: 8px; width: 7px; height: 7px; border-radius: 50%; background: #3a4246; }
+  .ent.live .think::before { background: var(--green); box-shadow: 0 0 10px var(--green); }
+  .think b { color: var(--text); font-weight: 600; } .think code { font: 500 13px var(--mono); color: var(--amber); }
+  .tool { font: 500 11.5px/1.5 var(--mono); background: #08090a; border: 1px solid var(--line-2); border-radius: 8px; padding: 8px 11px; color: #c9d3d0; white-space: pre-wrap; word-break: break-word; }
+  .tool .lb { display: block; font-size: 11px; color: var(--muted); margin-bottom: 3px; } .tool .p { color: var(--green); }
+  .answer { border: 1px solid rgba(52,213,154,.4); background: rgba(52,213,154,.06); border-radius: 12px; padding: 12px 14px; font-size: 15px; line-height: 1.45; }
+  .scene { position: absolute; inset: 0; opacity: 0; }
+  svg.lines { position: absolute; inset: 0; overflow: visible; }
+
+  .win { position: absolute; border: 1px solid var(--line-2); border-radius: 16px; background: rgba(13,15,16,.97); overflow: hidden;
+         box-shadow: 0 40px 120px -40px rgba(0,0,0,.9); }
+  .bar { height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 16px; border-bottom: 1px solid var(--line); background: var(--panel-2); }
+  .bar i { width: 11px; height: 11px; border-radius: 50%; background: #2b3134; }
+  .bar .url { margin-left: 14px; font: 500 13px var(--mono); color: var(--muted); padding: 5px 12px; border-radius: 8px; background: #0a0c0d; border: 1px solid var(--line); }
+  .bar .url b { color: var(--green); font-weight: 500; }
+  .bar .cmd { margin-left: 14px; font: 500 15px var(--mono); color: var(--text); }
+  .bar .cmd .p { color: var(--green); }
+
+  /* app */
+  .hero { position: absolute; left: 0; right: 0; top: 92px; text-align: center; }
+  .eyebrow { font: 500 12px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--green); }
+  .hero h2 { margin: 12px 0 0; font-size: 52px; letter-spacing: -.045em; font-weight: 700;
+             background: linear-gradient(180deg, #fff 30%, #9fb3ad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .card { position: absolute; width: 340px; height: 120px; display: flex; gap: 16px; align-items: center; padding: 20px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); }
+  .card.hot { border-color: rgba(52,213,154,.55); box-shadow: 0 0 0 4px rgba(52,213,154,.1); }
+  .av { position: relative; width: 76px; height: 76px; border-radius: 18px; display: grid; place-items: center; font-size: 24px; font-weight: 700; color: #050606; overflow: hidden; flex: none; }
+  .av.busy::after { content: ""; position: absolute; inset: 0; background: linear-gradient(110deg, transparent 30%, rgba(255,255,255,.35) 50%, transparent 70%); background-size: 200% 100%; animation: sh 1.4s linear infinite; }
+  .av.ready { box-shadow: 0 0 0 2px var(--panel), 0 0 0 3px var(--green); }
+  @keyframes sh { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+  .nm { font-size: 17px; font-weight: 600; } .rl { color: var(--muted); font-size: 14px; margin-top: 3px; }
+  .pill { display: inline-flex; align-items: center; gap: 7px; margin-top: 11px; font: 500 12px var(--mono); padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line-2); color: var(--muted); }
+  .pill i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .pill.processing { color: var(--amber); border-color: rgba(245,184,75,.35); background: rgba(245,184,75,.07); }
+  .pill.ready { color: var(--green); border-color: rgba(52,213,154,.35); background: rgba(52,213,154,.07); }
+  .el { margin-left: 8px; font: 400 12px var(--mono); color: var(--muted); }
+  .photo { position: absolute; width: 76px; height: 76px; border-radius: 18px; overflow: hidden; box-shadow: 0 20px 40px rgba(0,0,0,.6); }
+  .cursor { position: absolute; width: 22px; height: 22px; }
+  .toast { position: absolute; padding: 14px 18px; border-radius: 12px; background: var(--panel-2); border: 1px solid rgba(52,213,154,.4); font: 500 15px var(--mono); box-shadow: 0 20px 50px rgba(0,0,0,.6); white-space: nowrap; }
+  .toast span { color: var(--amber); margin-right: 10px; }
+
+  /* logs */
+  .rows-vp { position: absolute; left: 0; right: 0; top: 150px; height: 560px; overflow: hidden; }
+  .rows { position: absolute; left: 0; right: 0; top: 0; }
+  .row { position: absolute; left: 20px; right: 20px; height: 50px; display: grid; grid-template-columns: 130px 180px 1fr; gap: 14px; align-items: center; padding: 0 14px; border-radius: 10px; border: 1px solid transparent; }
+  .row.err { background: rgba(255,99,99,.07); border-color: rgba(255,99,99,.3); }
+  .row .t { font: 400 13px var(--mono); color: var(--muted); }
+  .badge { justify-self: start; font: 600 12px Inter; padding: 4px 10px; border-radius: 999px; border: 1px solid; }
+  .storage { color: var(--blue); border-color: rgba(124,196,255,.35); background: rgba(124,196,255,.07); }
+  .function { color: var(--amber); border-color: rgba(245,184,75,.35); background: rgba(245,184,75,.07); }
+  .postgres { color: var(--green); border-color: rgba(52,213,154,.35); background: rgba(52,213,154,.07); }
+  .row .m { font: 500 15px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .m small { color: var(--muted); font-size: 13px; margin-left: 10px; font-weight: 400; }
+  .row.err .m { color: var(--red); }
+  .chip { display: inline-block; font: 600 13px var(--mono); padding: 2px 8px; border-radius: 6px; margin-right: 8px; color: var(--text); background: #1a1f21; border: 1px solid var(--line-2); }
+  .chip.lit { color: #050606; background: var(--green); border-color: var(--green); box-shadow: 0 0 22px rgba(52,213,154,.55); }
+  .logs-meta { position: absolute; left: 34px; top: 70px; font: 400 14px var(--mono); color: var(--muted); }
+  .logs-meta b { color: var(--text); font-weight: 500; font-size: 22px; font-family: Inter; letter-spacing: -.02em; display: block; margin-bottom: 6px; }
+  .legend { position: absolute; right: 32px; top: 78px; display: flex; gap: 10px; }
+
+  /* diagram */
+  .node { position: absolute; width: 270px; height: 88px; display: flex; align-items: center; gap: 14px; padding: 0 18px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line-2); }
+  .node .ic { width: 42px; height: 42px; border-radius: 10px; display: grid; place-items: center; border: 1px solid currentColor; }
+  .node .nm2 { font-size: 18px; font-weight: 600; color: var(--text); }
+  .node .sb { font: 400 12.5px var(--mono); color: var(--muted); margin-top: 3px; }
+  .node.bad { border-color: rgba(255,122,122,.6); box-shadow: 0 0 40px rgba(255,99,99,.18); }
+  .status { position: absolute; font: 600 14px var(--mono); padding: 5px 12px; border-radius: 999px; white-space: nowrap; }
+  .status.ok { color: var(--green); border: 1px solid rgba(52,213,154,.4); background: rgba(52,213,154,.08); }
+  .status.no { color: var(--red); border: 1px solid rgba(255,122,122,.45); background: rgba(255,99,99,.1); }
+  .step { position: absolute; padding: 14px 16px; border-radius: 10px; background: #08090a; border: 1px solid var(--line-2); font: 500 15px var(--mono); color: #c9d3d0; white-space: nowrap; }
+  .step .k { color: #b69cff; } .step .s { color: var(--amber); } .step small { display: block; margin-top: 6px; color: var(--red); font-size: 13px; }
+  .tbar { position: absolute; height: 34px; border-radius: 6px; }
+  .tbar-label { position: absolute; font: 600 15px var(--mono); white-space: nowrap; }
+  .limit { position: absolute; width: 0; border-left: 2px dashed rgba(245,184,75,.8); }
+  .limit-label { position: absolute; font: 500 13px var(--mono); color: var(--amber); white-space: nowrap; }
+  .axis-label { position: absolute; font: 500 13px var(--mono); color: var(--muted); white-space: nowrap; }
+
+  /* fix */
+  .bpill { position: absolute; height: 44px; padding: 0 18px; border-radius: 9999px; display: inline-flex; align-items: center; gap: 10px;
+           font: 600 18px 'Geist Mono', var(--mono); letter-spacing: -0.04em; white-space: nowrap; transform-origin: left center; }
+  .bpill.active { background: #fff; color: #000; }
+  .bpill.default { border: 1px solid #494B50; color: #fff; }
+  pre.code { position: absolute; margin: 0; padding: 18px 22px; border-radius: 10px; background: #08090a; border: 1px solid var(--line-2); font: 400 17px/1.6 var(--mono); color: #c9d3d0; white-space: pre; }
+  pre.code .k { color: #b69cff; } pre.code .p { color: var(--green); }
+
+  .progress { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--green); box-shadow: 0 0 12px var(--green); }
+  .vignette { position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 180px rgba(0,0,0,.7); }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="bg"><div class="grid"></div><div class="glow"></div></div>
+  <div id="view"><div id="world">
+
+    <!-- 1. the app -->
+    <section class="scene" id="s-app"></section>
+
+    <!-- 2. the logs -->
+    <section class="scene" id="s-logs">
+      <div class="win" style="left:110px; top:84px; width:1380px; height:732px">
+        <div class="bar"><i></i><i></i><i></i><span class="cmd"><span class="p">$</span> <span id="typed-cmd"></span></span></div>
+        <div class="logs-meta"><b>branch production · every service</b><span id="count">0 records</span></div>
+        <div class="legend"><span class="badge storage">Object Storage</span><span class="badge function">Functions</span><span class="badge postgres">Lakebase Postgres</span></div>
+        <div class="rows-vp"><div class="rows" id="rows"></div></div>
+      </div>
+    </section>
+
+    <!-- 3. what's broken -->
+    <section class="scene" id="s-diag">
+      <svg class="lines" width="1600" height="900">
+        <line x1="440" y1="200" x2="665" y2="200" stroke="#2a3033" stroke-width="2" />
+        <line x1="935" y1="200" x2="1160" y2="200" stroke="#2a3033" stroke-width="2" />
+        <line id="e1" x1="440" y1="200" x2="665" y2="200" stroke="#34d59a" stroke-width="2" />
+        <line id="e2" x1="935" y1="200" x2="1160" y2="200" stroke="#ff7a7a" stroke-width="2" stroke-dasharray="6 6" />
+        <path id="drop" d="M1295 302 L1295 346" stroke="#2a3033" stroke-width="2" fill="none" />
+      </svg>
+      <div class="node" id="n-st" style="left:170px; top:156px; color:var(--blue)">
+        <span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg></span>
+        <div><div class="nm2">Object Storage</div><div class="sb">PUT, GET, PUT · 200</div></div>
+      </div>
+      <div class="node" id="n-fn" style="left:665px; top:156px; color:var(--amber)">
+        <span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 3 5 14h6l-1 7 8-11h-6l1-7Z" stroke-linejoin="round"/></svg></span>
+        <div><div class="nm2">Function onupload</div><div class="sb">trigger fired · resized</div></div>
+      </div>
+      <div class="node" id="n-pg" style="left:1160px; top:156px; color:var(--green)">
+        <span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 10h16M10 10v10"/></svg></span>
+        <div><div class="nm2">Lakebase Postgres</div><div class="sb">UPDATE profiles</div></div>
+      </div>
+      <div class="status ok" id="st1" style="left:255px; top:266px">✓ upload</div>
+      <div class="status ok" id="st2" style="left:735px; top:266px">✓ trigger · resize</div>
+      <div class="status no" id="st3" style="left:1192px; top:266px">✕ 57014 timeout</div>
+
+      <div class="step" id="c1" style="left:170px; top:350px"><span class="k">UPDATE</span> profiles <span class="k">SET</span> avatar_key = …</div>
+      <div class="step" id="c2" style="left:620px; top:350px"><span class="k">BEFORE UPDATE</span> trigger: track_avatar_change</div>
+      <div class="step" id="c3" style="left:1090px; top:350px"><span class="k">SELECT</span> count(*) <span class="k">FROM</span> profile_events<small>16M rows · no index on profile_id</small></div>
+      <svg class="lines" width="1600" height="900">
+        <path id="a1" d="M560 377 L612 377" stroke="#494B50" stroke-width="1.5" fill="none" />
+        <path id="a2" d="M1040 377 L1082 377" stroke="#494B50" stroke-width="1.5" fill="none" />
+      </svg>
+
+      <div class="axis-label" id="ax" style="left:300px; top:556px">avatar update on production</div>
+      <div class="tbar" id="bar-d" style="left:300px; top:590px; height:34px"></div>
+      <div class="tbar-label" id="bar-d-label" style="top:596px"></div>
+      <div class="limit" id="lim-d" style="left:800px; top:572px; height:72px"></div>
+      <div class="limit-label" id="lim-d-label" style="left:812px; top:650px">500 ms statement_timeout</div>
+    </section>
+
+    <!-- 4. the fix on a branch -->
+    <section class="scene" id="s-fix">
+      <svg class="lines" width="1600" height="900">
+        <line id="b-main" x1="200" y1="190" x2="1140" y2="190" stroke="#39A57D" stroke-width="1.5" />
+        <circle id="b-pin" cx="200" cy="190" r="4.5" fill="#000" stroke="#39A57D" stroke-width="1.5" />
+        <clipPath id="b-clip"><rect id="b-clip-r" x="0" y="0" width="0" height="900" /></clipPath>
+        <path d="M 290 190 L 290 300 A 30 30 0 0 0 320 330 L 1140 330" fill="none" stroke="#39A57D" stroke-width="1.5" stroke-dasharray="6 6" clip-path="url(#b-clip)" />
+        <circle id="b-fork" cx="290" cy="190" r="5" fill="#000" stroke="#39A57D" stroke-width="1.5" />
+      </svg>
+      <div class="bpill active" id="bp-prod" style="left:1160px; top:168px">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>production</div>
+      <div class="bpill default" id="bp-fix" style="left:1160px; top:308px">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>fix-avatar-timeout</div>
+      <pre class="code" id="fixcode" style="left:320px; top:380px; width:820px"><span id="fixtyped"></span></pre>
+
+      <div class="axis-label" id="ax-f" style="left:320px; top:556px">avatar update on fix-avatar-timeout</div>
+      <div class="tbar" id="bar-f" style="left:320px; top:590px; height:34px"></div>
+      <div class="tbar-label" id="bar-f-label" style="top:596px"></div>
+      <div class="limit" id="lim-f" style="left:820px; top:572px; height:72px"></div>
+      <div class="limit-label" id="lim-f-label" style="left:832px; top:650px">500 ms limit</div>
+    </section>
+
+    <!-- 5. working again -->
+    <section class="scene" id="s-done"></section>
+  </div></div>
+
+  <div class="agent">
+    <div class="agent-hd">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#34d59a" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z"/></svg>
+      Agent<span class="st"><i id="ag-dot"></i><span id="ag-status">idle</span></span>
+    </div>
+    <div class="feed" id="feed"></div>
+  </div>
+
+  <div class="vignette"></div>
+  <div class="progress" id="progress"></div>
+</div>
+
+<script>
+  const DURATION = 40;
+  const $ = (id) => document.getElementById(id);
+  const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+  const ease = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+  const easeOut = (x) => 1 - Math.pow(1 - x, 4);
+  const back = (x) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
+  const prog = (t, a, b) => clamp((t - a) / (b - a));
+  const silhouette = (bg) => '<svg viewBox="0 0 76 76" width="76" height="76"><rect width="76" height="76" fill="' + bg + '"/><circle cx="38" cy="30" r="13" fill="#0d3b2c"/><path d="M10 76c4-17 15-25 28-25s24 8 28 25z" fill="#0d3b2c"/></svg>';
+
+  // The Profiles app, used at the start (production) and the end (fix branch).
+  const people = [
+    ['ada', 'AL', 'Ada Lovelace', 'Analytical engines', '#34d59a'], ['edsger', 'ED', 'Edsger Dijkstra', 'Shortest paths', '#7cc4ff'],
+    ['grace', 'GH', 'Grace Hopper', 'Compilers', '#f5b84b'], ['katherine', 'KJ', 'Katherine Johnson', 'Orbital mechanics', '#ff8fa3'],
+    ['linus', 'LT', 'Linus Torvalds', 'Kernels', '#b69cff'], ['margaret', 'MH', 'Margaret Hamilton', 'Flight software', '#5eead4'],
+  ];
+  const appHTML = (pre, branch) =>
+    '<div class="win" style="left:220px; top:110px; width:1160px; height:680px">' +
+      '<div class="bar"><i></i><i></i><i></i><span class="url">profiles-app · branch <b>' + branch + '</b></span></div>' +
+      '<div class="hero"><div class="eyebrow">Team directory</div><h2>Who\'s who</h2></div>' +
+      people.map((p, i) =>
+        '<div class="card" id="' + pre + '-' + p[0] + '" style="left:' + (40 + (i % 3) * 360) + 'px; top:' + (300 + Math.floor(i / 3) * 140) + 'px">' +
+          '<div class="av" id="' + pre + '-av-' + p[0] + '" style="background:' + p[4] + '">' + p[1] + '</div>' +
+          '<div><div class="nm">' + p[2] + '</div><div class="rl">' + p[3] + '</div>' +
+          '<div><span class="pill" id="' + pre + '-pill-' + p[0] + '"><i></i>no photo</span><span class="el" id="' + pre + '-el-' + p[0] + '"></span></div></div></div>').join('') +
+    '</div>';
+  $('s-app').innerHTML = appHTML('a', 'production') +
+    '<div class="photo" id="photo">' + silhouette('#9be8c9') + '</div>' +
+    '<svg class="cursor" id="cursor" viewBox="0 0 24 24"><path d="M3 2l7 19 2.6-7.6L20 11z" fill="#fff" stroke="#050606" stroke-width="1.5" stroke-linejoin="round"/></svg>';
+  $('s-done').innerHTML = appHTML('d', 'fix-avatar-timeout') +
+    '<div class="toast" id="done-toast" style="left:620px; top:688px"><span>onupload</span>avatar ready for profile ada</div>';
+
+  // Logs: other traffic on the branch, then the upload's eight real lines.
+  const noise = [
+    ['function', 'app  GET /api/profiles', '200'], ['storage', 'GET avatars/grace/77d1…-256.png', '200 · 12 ms'],
+    ['function', 'app  GET /media/avatars/grace/77d1…-256.png', '200'], ['postgres', 'pgbouncer  LOG stats: 3 xacts/s, 2 ms avg', ''],
+    ['storage', 'GET avatars/linus/02be…-256.png', '200 · 9 ms'], ['function', 'app  GET /', '200'],
+    ['function', 'app  GET /api/profiles', '200'], ['storage', 'GET avatars/margaret/5a10…-256.png', '200 · 11 ms'],
+  ];
+  const real = [
+    ['15:15:31.382', 'storage', 'PUT uploads/ada/34ba6467….png', '200 · 5.4 KB · 88 ms'],
+    ['15:15:31.470', 'function', 'app  uploaded uploads/ada/34ba6467….png', '5535 bytes'],
+    ['15:15:31.532', 'function', 'onupload  processing avatar uploads/ada/34ba6467….png', ''],
+    ['15:15:31.663', 'storage', 'GET uploads/ada/34ba6467….png', '200 · 38 ms'],
+    ['15:15:32.051', 'storage', 'PUT avatars/ada/34ba6467…-256.png', '200 · 129 ms'],
+    ['15:15:32.090', 'function', 'onupload  resized to 256x256', ''],
+    ['15:15:32.665', 'function', 'onupload  ERROR avatar update failed for profile ada', '', true],
+    ['15:15:32.856', 'postgres', null, '', true],
+  ];
+  const NOISE_ROWS = 34, ROW = 56, VISIBLE = 10;
+  const all = [];
+  for (let i = 0; i < NOISE_ROWS; i++) {
+    const n = noise[i % noise.length];
+    const sec = i < 3 ? '15:14:5' + (7 + i) : '15:15:' + String(i - 3).padStart(2, '0');
+    all.push([sec + '.' + String((i * 137) % 1000).padStart(3, '0'), n[0], n[1], n[2]]);
+  }
+  real.forEach((r) => all.push(r));
+  const label = { storage: 'Object Storage', function: 'Functions', postgres: 'Lakebase Postgres' };
+  $('rows').innerHTML = all.map((r, i) => {
+    const msg = r[2] === null
+      ? '<span class="chip" id="c-sql">sqlstate=[57014]</span><span class="chip" id="c-app">app=[onupload]</span>ERROR: canceling statement due to statement timeout'
+      : r[2] + (r[3] ? '<small>' + r[3] + '</small>' : '');
+    return '<div class="row' + (r[4] ? ' err' : '') + '" id="r' + i + '" style="top:' + i * ROW + 'px">' +
+      '<span class="t">' + r[0] + '</span><span class="badge ' + r[1] + '">' + label[r[1]] + '</span><span class="m">' + msg + '</span></div>';
+  }).join('');
+  const LAST = all.length - 1, FN_ERR = LAST - 1, END_OFFSET = (all.length - VISIBLE) * ROW;
+
+  // The left view runs on its own clock, OFF seconds behind the agent, so the prompt comes first.
+  const OFF = 4.5, END = 35.5;
+  const scenes = [
+    { id: 's-app', a: -OFF, b: 5.0 }, { id: 's-logs', a: 5.0, b: 14.0 }, { id: 's-diag', a: 14.0, b: 21.4 },
+    { id: 's-fix', a: 21.4, b: 26.9 }, { id: 's-done', a: 26.9, b: END },
+  ];
+  // Camera: [t, focus x, focus y, zoom]. Same t twice = hard cut.
+  const cam = [
+    [-OFF, 800, 450, 1.05], [1.9, 800, 450, 1.05], [2.9, 440, 470, 2.1], [5.0, 470, 480, 2.3],
+    [5.0, 800, 450, 1.16], [6.2, 800, 450, 1.1], [10.4, 800, 450, 1.1], [11.2, 600, 707, 1.6], [12.0, 615, 707, 1.6], [12.6, 700, 763, 1.42], [14.0, 710, 763, 1.46],
+    [14.0, 850, 420, 1.12], [18.4, 850, 420, 1.12], [19.4, 820, 480, 1.15], [21.4, 820, 480, 1.17],
+    [21.4, 780, 420, 1.12], [24.2, 780, 420, 1.12], [25.0, 760, 450, 1.2], [26.9, 760, 450, 1.22],
+    [26.9, 800, 450, 1.05], [27.8, 800, 450, 1.05], [28.6, 800, 470, 1.28], [END, 800, 470, 1.3],
+  ];
+  const VIEW_W = 1080, VIEW_H = 820, BASE = VIEW_W / 1600;
+
+  // The agent's side of the story. Times are on the left view's clock.
+  const prompt = 'Users say uploading a profile picture succeeds but their avatar never updates. Check the logs on production and find out why. Test any fix on a branch before touching it.';
+  const feed = [
+    [-4.4, 'user'],
+    [-0.2, 'think', 'I\'ll reproduce it first: one avatar upload on production.'],
+    [2.3, 'think', 'The upload returns 200, but the avatar stays on <b>processing</b>.'],
+    [4.7, 'tool', 'Shell', '<span class="p">$</span> neon logs query --branch production --since 15m'],
+    [6.4, 'think', 'One stream for the whole branch: Storage, Functions and Postgres, in time order.'],
+    [10.6, 'think', 'Storage took the photo and <code>onupload</code> resized it. Then the profile update failed. The Function doesn\'t say why.'],
+    [12.5, 'think', 'Postgres does: <b>statement timeout</b> (57014), from <code>app=onupload</code>.'],
+    [14.3, 'think', 'Every step worked until the database write.'],
+    [16.3, 'tool', 'Neon MCP · explain_sql_statement', 'UPDATE profiles SET avatar_key = …'],
+    [17.6, 'think', 'The UPDATE fires a trigger that counts <code>profile_events</code>: <b>16M rows, no index</b>.'],
+    [19.4, 'think', 'That takes 860 ms. The timeout is 500 ms.'],
+    [21.5, 'tool', 'Shell', '<span class="p">$</span> neon branches create --name fix-avatar-timeout'],
+    [22.6, 'think', 'Testing on a branch: a full copy of the backend, with production untouched.'],
+    [25.2, 'think', 'With an index on <code>(profile_id, kind)</code>, the update takes <b>19 ms</b>.'],
+    [27.3, 'think', 'Same upload on the branch: the avatar is ready.'],
+    [29.0, 'answer', 'Found it. A trigger on <code>profiles</code> counts 16M rows on every avatar update, so the update times out.<br><br>I tested the fix on a branch, <b>fix-avatar-timeout</b>: with an index, the update takes 19 ms and the avatar is ready.<br><br>Tell me if you want it in production.'],
+  ];
+  $('feed').innerHTML = feed.map((f, i) => {
+    const body = f[1] === 'user' ? '<div class="msg-user"><span class="who">You</span><span id="prompt-typed"></span><span class="caret" id="caret"></span></div>'
+      : f[1] === 'tool' ? '<div class="tool"><span class="lb">' + f[2] + '</span>' + f[3] + '</div>'
+      : '<div class="' + f[1] + '">' + f[2] + '</div>';
+    return '<div class="ent" id="f' + i + '">' + body + '</div>';
+  }).join('');
+
+  function agent(t) {
+    $('prompt-typed').textContent = prompt.slice(0, Math.round(prompt.length * prog(t, -4.3, -2.6)));
+    $('caret').style.opacity = t < -2.4 && Math.floor(t * 3) % 2 === 0 ? 1 : 0;
+    let live = -1;
+    feed.forEach((f, i) => {
+      const el = $('f' + i), p = ease(prog(t, f[0], f[0] + 0.45));
+      el.style.maxHeight = p * 260 + 'px';
+      el.style.opacity = p;
+      if (t >= f[0]) live = i;
+    });
+    feed.forEach((f, i) => {
+      const el = $('f' + i);
+      el.classList.toggle('live', i === live && f[1] === 'think');
+      if (f[1] !== 'user' && f[1] !== 'answer' && i < live) el.style.opacity = 0.5;
+    });
+    const working = t >= -0.2 && t < 29.0;
+    $('ag-status').textContent = t < -0.2 ? 'waiting' : working ? 'working · ' + Math.floor((t + 0.2) / 60) + ':' + String(Math.floor(t + 0.2) % 60).padStart(2, '0') : 'done';
+    $('ag-dot').style.background = working ? 'var(--green)' : '#3a4246';
+    $('ag-dot').style.boxShadow = working ? '0 0 10px var(--green)' : 'none';
+    $('ag-dot').style.opacity = working ? 0.55 + 0.45 * Math.sin(t * 6) : 1;
+  }
+  const cmd = 'neon logs query --branch production --since 15m';
+  const fixSQL = '<span class="p">$</span> neon branches create --name fix-avatar-timeout\n\n<span class="k">CREATE INDEX CONCURRENTLY</span> profile_events_profile_id_kind_idx\n  <span class="k">ON</span> profile_events (profile_id, kind);';
+  const fixPlain = fixSQL.replace(/<[^>]+>/g, '');
+
+  function camera(t) {
+    let i = 0;
+    while (i < cam.length - 1 && cam[i + 1][0] <= t) i++;
+    const k0 = cam[i], k1 = cam[Math.min(i + 1, cam.length - 1)];
+    const p = k1[0] === k0[0] ? 1 : ease(clamp((t - k0[0]) / (k1[0] - k0[0])));
+    const x = k0[1] + (k1[1] - k0[1]) * p, y = k0[2] + (k1[2] - k0[2]) * p, s = (k0[3] + (k1[3] - k0[3]) * p) * BASE;
+    $('world').style.transform = 'translate(' + (VIEW_W / 2 - x * s) + 'px,' + (VIEW_H / 2 - y * s) + 'px) scale(' + s + ')';
+  }
+
+  function setAvatar(pre, state, secs) {
+    const av = $(pre + '-av-ada'), pill = $(pre + '-pill-ada');
+    av.classList.toggle('busy', state === 'processing');
+    av.classList.toggle('ready', state === 'ready');
+    av.innerHTML = state === 'ready' ? silhouette('#9be8c9') : 'AL';
+    pill.className = 'pill' + (state === 'none' ? '' : ' ' + state);
+    pill.innerHTML = '<i></i>' + { none: 'no photo', processing: 'processing', ready: 'up to date' }[state];
+    $(pre + '-el-ada').textContent = state === 'processing' && secs ? Math.floor(secs / 60) + 'm ' + (secs % 60) + 's' : '';
+  }
+
+  // Draws a timing bar: grows (or shrinks) to `ms`, red past the 500 ms limit.
+  function timeBar(id, x0, ms, show) {
+    const w = ms; // 1 px per ms
+    const bar = $(id), lab = $(id + '-label');
+    const over = ms > 500;
+    bar.style.width = w + 'px';
+    bar.style.background = over
+      ? 'linear-gradient(90deg, rgba(52,213,154,.55) 0, rgba(52,213,154,.55) 500px, #ff7a7a 500px)'
+      : 'rgba(52,213,154,.85)';
+    bar.style.boxShadow = over ? '0 0 30px rgba(255,99,99,.25)' : '0 0 30px rgba(52,213,154,.3)';
+    bar.style.opacity = show;
+    lab.style.left = (x0 + w + 14) + 'px';
+    lab.style.color = over ? 'var(--red)' : 'var(--green)';
+    lab.textContent = Math.round(ms) + ' ms';
+    lab.style.opacity = show;
+  }
+
+  function render(T) {
+    const t = T - OFF;
+    agent(t);
+    camera(t);
+    for (const s of scenes) {
+      const fade = Math.min(prog(t, s.a, s.a + 0.35), 1 - prog(t, s.b - 0.3, s.b));
+      $(s.id).style.opacity = t >= s.a && t < s.b ? fade : 0;
+    }
+
+    // 1. drop a photo on Ada; it sits on processing
+    const drag = ease(prog(t, 0.5, 1.8));
+    const px = 1240 + (278 - 1240) * drag, py = 760 + (432 - 760) * drag - Math.sin(drag * Math.PI) * 120;
+    const dropped = t >= 1.9;
+    $('photo').style.cssText = 'left:' + px + 'px;top:' + py + 'px;opacity:' + (dropped ? 0 : prog(t, 0.3, 0.6)) + ';transform:scale(' + (1 - drag * 0.15) + ')';
+    $('cursor').style.cssText = 'left:' + (px + 52) + 'px;top:' + (py + 52) + 'px;opacity:' + (t > 2.4 ? 0 : prog(t, 0.3, 0.6));
+    $('a-ada').classList.toggle('hot', drag > 0.85 && !dropped);
+    setAvatar('a', dropped ? 'processing' : 'none', dropped ? Math.floor((t - 1.9) * 140) : 0);
+
+    // 2. type the query, roll the stream, stop on the errors
+    $('typed-cmd').textContent = cmd.slice(0, Math.round(cmd.length * prog(t, 5.2, 6.1)));
+    const roll = easeOut(prog(t, 6.3, 10.4));
+    $('rows').style.transform = 'translateY(' + (-END_OFFSET * roll) + 'px)';
+    $('count').textContent = Math.round(all.length * prog(t, 6.3, 10.4)) + ' records';
+    all.forEach((_, i) => {
+      const el = $('r' + i);
+      const dim = t > 10.6 && i < FN_ERR ? 0.3 : t > 12.4 && i === FN_ERR ? 0.5 : 1;
+      el.style.opacity = dim;
+    });
+    $('c-sql').classList.toggle('lit', t > 12.9);
+    $('c-app').classList.toggle('lit', t > 13.3);
+
+    // 3. the pipeline: what worked, what broke, and why
+    const show = (id, a, b) => { const p = ease(prog(t, a, b)); $(id).style.opacity = p; $(id).style.transform = 'translateY(' + (1 - p) * 10 + 'px)'; return p; };
+    show('n-st', 14.2, 14.6); show('n-fn', 14.4, 14.8); show('n-pg', 14.6, 15.0);
+    const e1 = ease(prog(t, 14.9, 15.4));
+    $('e1').setAttribute('x2', 440 + 225 * e1);
+    $('e2').setAttribute('opacity', prog(t, 15.4, 15.6));
+    $('e2').setAttribute('stroke-dashoffset', -t * 30);
+    show('st1', 15.0, 15.3); show('st2', 15.4, 15.7); show('st3', 15.9, 16.2);
+    $('n-pg').classList.toggle('bad', t > 15.9);
+    $('drop').setAttribute('opacity', prog(t, 16.4, 16.7));
+    show('c1', 16.6, 17.0); show('c2', 17.3, 17.7); show('c3', 18.0, 18.4);
+    $('a1').setAttribute('opacity', prog(t, 17.2, 17.4)); $('a2').setAttribute('opacity', prog(t, 17.9, 18.1));
+    const diagBar = prog(t, 18.9, 18.95);
+    show('ax', 18.7, 19.0);
+    $('lim-d').style.opacity = prog(t, 18.7, 19.0); $('lim-d-label').style.opacity = prog(t, 18.7, 19.0);
+    timeBar('bar-d', 300, 860 * ease(prog(t, 19.0, 20.4)), diagBar);
+
+    // 4. fork a branch, add the index, measure again
+    $('b-main').setAttribute('x2', 200 + 940 * ease(prog(t, 21.5, 22.2)));
+    $('b-pin').setAttribute('opacity', prog(t, 21.4, 21.6));
+    $('bp-prod').style.opacity = clamp(prog(t, 22.0, 22.3) * 3);
+    $('bp-prod').style.transform = 'scale(' + (0.85 + 0.15 * back(prog(t, 22.0, 22.3))) + ')';
+    $('b-fork').setAttribute('r', t > 22.3 ? 5 * back(prog(t, 22.3, 22.55)) : 0);
+    $('b-clip-r').setAttribute('width', 290 + 860 * ease(prog(t, 22.5, 23.3)));
+    $('bp-fix').style.opacity = clamp(prog(t, 23.2, 23.5) * 3);
+    $('bp-fix').style.transform = 'scale(' + (0.85 + 0.15 * back(prog(t, 23.2, 23.5))) + ')';
+    $('fixcode').style.opacity = prog(t, 23.3, 23.5);
+    const nChars = Math.round(fixPlain.length * prog(t, 23.4, 24.6));
+    let shown = 0, out = '';
+    for (const part of fixSQL.split(/(<[^>]+>)/)) {
+      if (part.startsWith('<')) { out += part; continue; }
+      const take = Math.max(0, Math.min(part.length, nChars - shown));
+      out += part.slice(0, take); shown += part.length;
+    }
+    $('fixtyped').innerHTML = out;
+    const fBar = prog(t, 24.5, 24.8);
+    $('ax-f').style.opacity = fBar; $('lim-f').style.opacity = fBar; $('lim-f-label').style.opacity = fBar;
+    timeBar('bar-f', 320, 860 - (860 - 19) * ease(prog(t, 25.0, 26.0)), prog(t, 24.6, 24.8));
+
+    // 5. same upload on the fix branch: the avatar is ready
+    const ready = t > 28.3;
+    setAvatar('d', ready ? 'ready' : 'processing', 0);
+    const tp = ease(prog(t, 28.6, 29.0));
+    $('done-toast').style.opacity = tp;
+    $('done-toast').style.transform = 'translateY(' + (1 - tp) * 14 + 'px)';
+
+    $('progress').style.width = (T / DURATION) * 100 + '%';
+  }
+
+  function fit() { $('stage').style.transform = 'scale(' + Math.min(innerWidth / 1600, innerHeight / 900) + ')'; }
+  addEventListener('resize', fit); fit();
+
+  // ?t=12.5 freezes one frame. Click or space pauses.
+  const fixed = new URLSearchParams(location.search).get('t');
+  if (fixed !== null) render(parseFloat(fixed));
+  else {
+    let paused = false, clock = 0, last = performance.now();
+    addEventListener('click', () => (paused = !paused));
+    addEventListener('keydown', (e) => { if (e.code === 'Space') paused = !paused; });
+    const loop = (now) => { if (!paused) clock += (now - last) / 1000; last = now; render(clock % DURATION); requestAnimationFrame(loop); };
+    requestAnimationFrame(loop);
+  }
+</script>
+</body>
+</html>

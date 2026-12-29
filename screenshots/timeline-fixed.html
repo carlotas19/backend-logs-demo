@@ -1,0 +1,31 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Backend timeline</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  body { margin: 0; background: #0b0d0e; color: #e8edef; font-family: Inter, system-ui, sans-serif; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 44px 32px; }
+  h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: -0.02em; }
+  .sub { color: #8a959b; margin: 0 0 26px; font: 400 13px 'JetBrains Mono', monospace; }
+  .legend { display: flex; gap: 10px; margin-bottom: 18px; }
+  .row { display: grid; grid-template-columns: 110px 170px 1fr; gap: 16px; align-items: start; padding: 11px 14px; border-radius: 10px; border: 1px solid transparent; }
+  .row + .row { margin-top: 4px; }
+  .row.error { background: rgba(255, 99, 99, 0.07); border-color: rgba(255, 99, 99, 0.28); }
+  .t { color: #8a959b; font: 400 12.5px 'JetBrains Mono', monospace; padding-top: 2px; }
+  .badge { justify-self: start; font: 600 11.5px Inter, sans-serif; padding: 4px 9px; border-radius: 999px; border: 1px solid; }
+  .storage { color: #7cc4ff; border-color: rgba(124, 196, 255, .35); background: rgba(124, 196, 255, .07); }
+  .function { color: #f5b84b; border-color: rgba(245, 184, 75, .35); background: rgba(245, 184, 75, .07); }
+  .pg_endpoint { color: #34d59a; border-color: rgba(52, 213, 154, .35); background: rgba(52, 213, 154, .07); }
+  .msg { font: 500 13.5px 'JetBrains Mono', monospace; word-break: break-all; }
+  .row.error .msg { color: #ff8a8a; }
+  .detail { color: #8a959b; font: 400 12px 'JetBrains Mono', monospace; margin-top: 3px; }
+</style></head><body><div class="wrap">
+<h1>One branch, one log stream</h1>
+<p class="sub">neon logs query --branch fix-avatar-timeout --start-time 2026-12-19T15:18:31Z --end-time 2026-12-19T15:18:34Z · 7 records</p>
+<div class="legend"><span class="badge storage">Object Storage</span><span class="badge function">Functions</span><span class="badge pg_endpoint">Lakebase Postgres</span></div>
+<div class="row"><span class="t">15:18:31.852</span><span class="badge storage">Object Storage</span><div><div class="msg">PUT uploads/ada/7f6557cc-ffda-4c49-9b51-5a23448b26b0.png</div><div class="detail">200 · 5.4 KB · 88 ms</div></div></div>
+<div class="row"><span class="t">15:18:31.941</span><span class="badge function">Functions</span><div><div class="msg">uploaded uploads/ada/7f6557cc-ffda-4c49-9b51-5a23448b26b0.png (5535 bytes)</div><div class="detail">function app</div></div></div>
+<div class="row"><span class="t">15:18:32.010</span><span class="badge function">Functions</span><div><div class="msg">processing avatar uploads/ada/7f6557cc-ffda-4c49-9b51-5a23448b26b0.png</div><div class="detail">function onupload</div></div></div>
+<div class="row"><span class="t">15:18:32.118</span><span class="badge storage">Object Storage</span><div><div class="msg">GET uploads/ada/7f6557cc-ffda-4c49-9b51-5a23448b26b0.png</div><div class="detail">200 · 5.4 KB · 50 ms</div></div></div>
+<div class="row"><span class="t">15:18:32.613</span><span class="badge storage">Object Storage</span><div><div class="msg">PUT avatars/ada/7f6557cc-ffda-4c49-9b51-5a23448b26b0-256.png</div><div class="detail">200 · 4.8 KB · 62 ms</div></div></div>
+<div class="row"><span class="t">15:18:32.703</span><span class="badge function">Functions</span><div><div class="msg">resized to 256x256: avatars/ada/7f6557cc-ffda-4c49-9b51-5a23448b26b0-256.png</div><div class="detail">function onupload</div></div></div>
+<div class="row"><span class="t">15:18:32.805</span><span class="badge function">Functions</span><div><div class="msg">avatar ready for profile ada</div><div class="detail">function onupload</div></div></div>
+</div></body></html>

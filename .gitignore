@@ -1,0 +1,7 @@
+.research/
+node_modules/
+.env*
+.neon
+timeline.html
+clip/frames/
+visual/frames/
